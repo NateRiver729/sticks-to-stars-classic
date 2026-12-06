@@ -1042,3 +1042,7 @@ body.classic .brand h1::after { content: "CLASSIC"; margin-left: 8px; font-size:
 .hot .hcount:empty { display: none; }
 .hot.act.quiet { opacity: .55; }
 .hot.act.quiet:hover { opacity: 1; }
+/* v0.335: from a quest to its whole lineage */
+.qb-lin { flex: none; display: block; width: 100%; margin: 10px 0 2px; padding: 6px 10px; text-align: left; border: 1px solid color-mix(in srgb, #f0a03c 55%, transparent); border-radius: 6px; background: color-mix(in srgb, #f0a03c 10%, transparent); color: #f0c27a; font-size: 12.5px; }
+.qb-lin:hover { background: color-mix(in srgb, #f0a03c 18%, transparent); }
+.qt-mode button { padding: 4px 11px; }
