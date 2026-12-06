@@ -4,7 +4,7 @@
 //   First steps → for each era, "the road" (its technologies and the first of everything they open)
 //   and "mastery" (the long ladders: make more, hold more, staff more) → minerals and elements.
 import { CHAPTERS } from "../data/questnames";
-import { QUEST, QUESTS, QUEST_CHILDREN, FIRST_STEPS, type QuestDef } from "./questbook";
+import { QUEST, QUESTS, QUEST_CHILDREN, FIRST_STEPS, roadOf, type QuestDef } from "./questbook";
 import { MAIN_TECHS, techDepth } from "./mainline";
 import { ERAS, RESOURCE_NAME } from "../data/resources";
 import { TECHS } from "../data/techs";
@@ -39,7 +39,6 @@ export interface QuestPage {
 
 // the road: each technology, the one gathering quest before it, the first of everything it opens, and
 // the era's goal. Everything that counts higher (make 5, 10, 25...) is mastery.
-const roadOf = (q: QuestDef) => q.id.startsWith("tech:") || q.id.startsWith("prep:") || q.id.startsWith("part:") || q.id.startsWith("era:") || q.id.startsWith("start:") || q.id.startsWith("ms:") || q.id.startsWith("stock:") || /^(make|build|staff|recipe|mission):.*:1$/.test(q.id);
 
 /** Prestige: how much a quest is worth, from its difficulty and how much rides on it. Every quest has one
  *  of five ranks, each with its own frame: 1 Common, 2 Notable, 3 Major, 4 Epic, 5 Legendary. */

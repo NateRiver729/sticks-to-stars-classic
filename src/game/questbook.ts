@@ -182,6 +182,16 @@ function classicQuests(q: QuestDef[]): QuestDef[] {
   for (const d of kept) if (d.links) { const ids = new Set(kept.map((x) => x.id)); d.links = d.links.filter((l) => ids.has(l)); }
   return kept;
 }
+/** a quest on an era's road: technologies, their gathering steps, milestones and each first make/build/staff */
+export const roadOf = (q: QuestDef) => q.id.startsWith("tech:") || q.id.startsWith("prep:") || q.id.startsWith("part:") || q.id.startsWith("era:") || q.id.startsWith("start:") || q.id.startsWith("ms:") || q.id.startsWith("stock:") || /^(make|build|staff|recipe|mission):.*:1$/.test(q.id);
+/** v0.334: Z cut the mastery chapters (the long make/hold/build/staff ladders past what an era needs).
+ *  The road, First steps, minerals and elements stay; a road quest that waited on a ladder no longer does. */
+function noMastery(q: QuestDef[]): QuestDef[] {
+  const keep = q.filter((d) => d.group === "First steps" || /^(hub|mineral|element):/.test(d.id) || roadOf(d));
+  const ids = new Set(keep.map((d) => d.id));
+  for (const d of keep) { if (d.req) d.req = d.req.filter((r) => ids.has(r)); if (d.links) d.links = d.links.filter((l) => ids.has(l)); }
+  return keep;
+}
 const QUESTS_RAW: QuestDef[] = CLASSIC ? classicQuests(build()) : build();
 for (const d of QUESTS_RAW) if (d.id.startsWith("prep:")) { const t = QUESTS_RAW.find((x) => x.id === `tech:${d.id.split(":")[1]}`); if (t) (t.links ??= []).push(d.id); }
 
@@ -229,7 +239,7 @@ for (const d of QUESTS_RAW) {
 }
 for (const d of QUESTS_RAW) if (d.id.startsWith("prep:")) { const t = QUESTS_RAW.find((x) => x.id === `tech:${d.id.slice(5)}`); if (t?.task) { d.task = d.title; d.title = `Gather for ${t.title}`; } }
 
-export const QUESTS: QuestDef[] = QUESTS_RAW;
+export const QUESTS: QuestDef[] = noMastery(QUESTS_RAW);
 export const QUEST = Object.fromEntries(QUESTS.map((x) => [x.id, x])) as Record<string, QuestDef>;
 export const QUEST_GROUPS = [...new Set(QUESTS.map((x) => x.group))];
 /** the quests each quest opens */
