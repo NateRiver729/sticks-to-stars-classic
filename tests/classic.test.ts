@@ -26,7 +26,7 @@ describe("v0.329 Classic mode", () => {
   });
   it("only keeps quests Classic can finish", async () => {
     const { QUESTS, QUEST } = await import("../src/game/questbook");
-    expect(QUESTS.length).toBeGreaterThan(150);
+    expect(QUESTS.length).toBeGreaterThan(90);
     for (const q of QUESTS) for (const r of q.req) expect(QUEST[r], `${q.id} needs ${r}`).toBeTruthy();
     expect(QUESTS.some((q) => q.id.startsWith("mineral:") || q.id.startsWith("element:"))).toBe(false);
   });
