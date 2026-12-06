@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sticks to Stars Classic</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+</head>
+<body>
+<canvas id="world"></canvas>
+
+<button type="button" class="nextgoal ui" id="nextgoal" data-tip="text:The next step on the main line from sticks to space. Click to see it."></button>
+<header class="topbar ui">
+  <div class="brand"><h1>STICKS TO STARS</h1><span>v0.1.0</span></div>
+  <nav class="views" role="tablist" aria-label="Views">
+    <button type="button" class="view on" data-view="earth" id="vt-earth" data-tip="text:Earth (G)">Earth <span class="badge" id="earthbadge"></span></button>
+    <button type="button" class="view" data-view="moon" id="vt-moon" hidden data-tip="text:The Moon base (M)">Moon <span class="badge" id="moonbadge"></span></button>
+    <button type="button" class="view" data-view="space" id="vt-space" data-tip="text:Solar system (O)">Solar system</button>
+    <button type="button" class="view" data-view="missions" id="vt-missions" hidden data-tip="text:Mission control (L)">Missions <span class="badge" id="missionbadge"></span></button>
+    <button type="button" class="view" data-view="tech" id="vt-tech" data-tip="text:Tech tree (T)">Tech tree <span class="badge" id="techbadge"></span></button>
+    <button type="button" class="view" data-view="quests" id="vt-quests" data-tip="text:Quest book: every step from sticks to space (K)">Quests</button>
+  </nav>
+  <div class="timebar" role="group" aria-label="Time">
+    <button type="button" class="icon tbtn" id="pausebtn" data-tip="text:Pause or resume (Space). You can still give orders while paused.">❚❚</button>
+    <span class="speeds" id="speeds"><button type="button" data-speed="1" data-tip="text:1× · one game minute every second">1×</button><button type="button" data-speed="3" data-tip="text:3×">3×</button><button type="button" data-speed="10" data-tip="text:10×">10×</button><button type="button" data-speed="60" data-tip="text:60× · an hour a minute">60×</button><button type="button" data-speed="300" data-tip="text:300× · a day in under five minutes">300×</button></span>
+    <span class="warpwhy" id="warpwhy" hidden></span>
+    <button type="button" class="clock" id="clock" data-tip="text:Date, season, time and weather. Click for the almanac (C)"></button>
+  </div>
+  <div class="stats">
+    <div class="stat"><span class="k">Era</span><span class="v" id="band">Survival</span></div>
+    <div class="stat" data-tip="text:A new person joins at every level"><span class="k" id="lvl">Level 1</span><div class="bar"><i id="xpbar"></i></div></div>
+    <div class="stat"><span class="k">People</span><span class="v" id="pop">1</span></div>
+    <div class="stat" data-tip="text:Earth's health. Industry hurts it; it slowly heals."><span class="k" id="healthk">Earth 100%</span><div class="bar health"><i id="healthbar"></i></div></div>
+  </div>
+  <div class="tools">
+    <button type="button" class="icon ovf" id="undobtn" data-tip="text:Undo">↶</button>
+    <button type="button" class="icon ovf" id="redobtn" data-tip="text:Redo">↷</button>
+    <button type="button" class="icon" id="bellbtn" data-tip="text:Notifications (N)">🔔<span class="badge dot-badge" id="bellbadge"></span></button>
+    <button type="button" class="icon" id="questbtn" data-tip="text:Quest book: every step from sticks to space (K)">📜</button>
+    <button type="button" class="icon" id="plannerbtn" data-tip="text:Planner: production plans, flows, bottlenecks, statistics and the atlas of goals (X)">◫</button>
+    <button type="button" class="icon ovf" id="almanacbtn" data-tip="text:Almanac: calendar, forecast and the night sky (C)">☾</button>
+    <button type="button" class="icon ovf" id="geobtn" data-tip="text:Map lenses: rock, air, ground water, foundations, woods (V)">⛰</button>
+    <button type="button" class="icon ovf" id="ptablebtn" data-tip="text:Periodic table (Y)">▦</button>
+    <button type="button" class="icon" id="codexbtn" data-tip="text:Encyclopedia (J)">?</button>
+    <button type="button" class="icon" id="palbtn" data-tip="text:Search everything (Ctrl K)">⌕</button>
+    <button type="button" class="icon" id="morebtn" hidden aria-haspopup="true" data-tip="text:More tools">⋯</button>
+    <div class="ovfmenu" id="ovfmenu" hidden></div>
+    <button type="button" class="icon" id="menubtn" data-tip="text:Menu (Esc)">☰</button>
+  </div>
+</header>
+
+<div class="dock left ui" id="dock-left"></div>
+<div class="dock right ui" id="dock-right"></div>
+<div class="floating ui" id="floating"></div>
+<div class="dock-preview" id="dock-preview" hidden></div>
+
+<div class="flights ui" id="flights"></div>
+<div class="hoverinfo ui" id="hoverinfo"></div>
+<div class="hotbar ui" id="hotbar"></div>
+<div class="minimap ui" id="minimapbox">
+  <canvas id="minimap" width="360" height="360" aria-label="Minimap: click to move the camera"></canvas>
+  <div class="bookmarks" id="bookmarks"></div>
+</div>
+<div class="toasts ui" id="toasts" aria-live="polite"></div>
+<div class="hintbox ui" id="hintbox" hidden></div>
+<div class="geolegend ui" id="geolegend" hidden></div>
+<div class="caption" id="caption" aria-live="polite"></div>
+<div class="pausedtag ui" id="pausedtag" hidden>Paused</div>
+<div class="perf ui" id="perf" hidden></div>
+
+<section class="view-pane" id="view-space" hidden>
+  <canvas id="solar"></canvas>
+  <div class="solar-bar">
+    <div class="sb-time"><span id="solardate"></span><span id="solarlive" class="live"></span></div>
+    <div class="sb-row" id="solarspeed">
+      <button type="button" data-spd="0" data-tip="text:Pause the solar system clock">❚❚</button>
+      <button type="button" data-spd="1" class="on" data-tip="text:Real time: one second per second">Real time</button>
+      <button type="button" data-spd="60" data-tip="text:One minute per second">1 min/s</button>
+      <button type="button" data-spd="3600" data-tip="text:One hour per second">1 h/s</button>
+      <button type="button" data-spd="86400" data-tip="text:One day per second">1 day/s</button>
+      <button type="button" data-spd="604800" data-tip="text:One week per second">1 wk/s</button>
+      <button type="button" data-spd="2629800" data-tip="text:One month per second">1 mo/s</button>
+      <button type="button" data-spd="31557600" data-tip="text:One year per second">1 yr/s</button>
+      <button type="button" data-now="1" data-tip="text:Back to today, right now">Now</button>
+    </div>
+    <div class="sb-row">
+      <button type="button" data-fit="inner" data-tip="text:Sun to Mars">Inner</button>
+      <button type="button" data-fit="belt" data-tip="text:Out to the asteroid belt and Jupiter">Belt</button>
+      <button type="button" data-fit="outer" data-tip="text:The whole planetary system">Outer</button>
+      <button type="button" data-fit="all" data-tip="text:Out to Pluto and Halley's Comet">All</button>
+      <label class="tgl" data-tip="text:Draw planets at their true size. Off: small worlds get a dot you can see"><input type="checkbox" id="truesize"> True size</label>
+      <label class="tgl"><input type="checkbox" id="showorbits" checked> Orbits</label>
+      <label class="tgl"><input type="checkbox" id="showlabels" checked> Names</label>
+      <span class="scalebar" id="scalebar"><i></i><span></span></span>
+    </div>
+  </div>
+  <aside class="solar-panel" id="solarpanel"></aside>
+</section>
+
+<section class="view-pane" id="view-missions" hidden>
+  <div class="mission-list" id="flightlist"></div>
+  <div class="mission-main">
+    <canvas id="flightcam"></canvas>
+    <div class="flight-info" id="flightinfo"></div>
+  </div>
+</section>
+
+<section class="view-pane" id="view-tech" hidden></section>
+<section class="view-pane" id="view-quests" hidden></section>
+
+<div class="overlay ui" id="overlay" hidden><div class="box" id="overlaybox"></div></div>
+<div class="screen ui" id="screen" hidden></div>
+<div class="ui palette-root" id="palette-root"></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
