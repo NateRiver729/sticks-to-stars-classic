@@ -11,6 +11,7 @@ import { cokeQuality, rankOf } from "../science/coal";
 import { cutRate, FIRE_WOOD_PER_M } from "../science/rocks";
 import { nutsOf, floraOf, herdOf, hutOf } from "../data/fauna";
 import { mediumOf } from "../data/writing";
+import { coldSpell, daysLong, daysText, toneOf, type Tone } from "../game/outlook";
 import { forecastSkill, forecastWeather } from "../game/forecast";
 import { lunarDaysToTurn } from "../world/world";
 import { KNAP, knapName } from "../science/rocks";
@@ -119,6 +120,7 @@ export interface HudActions {
   /** open the quest book at a quest */
   quest(id: string): void;
   selectIdle(): void;
+  nextStalled(): void;
   codex(key: string): void;
   queueMove(from: number, to: number): void;
   queueRemove(i: number): void;
@@ -408,6 +410,7 @@ export class Hud {
     const hb = $("healthbar");
     hb.style.width = s.health + "%";
     hb.style.background = s.health > 50 ? "var(--good)" : s.health > 20 ? "var(--warn)" : "var(--bad)";
+    this.renderOutlook();
     this.renderGoals();
     this.renderNext();
     const affordable = TECHS.filter((t) => g.techAvailable(t.id) && g.canAfford(t.cost)).length;
@@ -417,6 +420,9 @@ export class Hud {
     $("earthbadge").textContent = idleEarth ? String(idleEarth) : "";
     $("moonbadge").textContent = idleMoon ? String(idleMoon) : "";
     this.colonyP.badge("people", w.idleWorkers ? String(w.idleWorkers) : "");
+    // v0.333: live counts on the hotbar cyclers; quiet when there is nothing to find
+    this.hotCount("hc-idle", w.idleWorkers);
+    this.hotCount("hc-stop", w.stalls().size);
     $("idlecount").textContent = w.idleWorkers ? `${w.idleWorkers} idle` : "everyone is busy";
 
     const warn: string[] = [];
@@ -598,6 +604,32 @@ export class Hud {
     });
   }
 
+  private hotCount(id: string, n: number) {
+    const el = document.getElementById(id); if (!el) return;
+    const t = n ? String(n) : ""; if (el.textContent !== t) el.textContent = t;
+    el.parentElement?.classList.toggle("quiet", !n);
+  }
+  /** v0.332: days of food, days to the cold season and days of firewood, always in view */
+  private outlookKey = "";
+  renderOutlook() {
+    const w = this.w, g = this.g, s = g.s, box = $("outlook");
+    const chips: [string, string, string, Tone, string][] = [];
+    // the first day starts with nothing in store: say so calmly rather than flash red at minute one
+    const early = (t: Tone): Tone => (t === "bad" && s.t < DAY ? "warn" : t);
+    const food = g.foodDays;
+    chips.push(["🍓", daysText(food), `Food in store: about ${daysLong(food)} for ${g.population} ${g.population === 1 ? "person" : "people"}${g.spoiling > 0.02 ? ", less as it rots" : ""}.`, early(toneOf(food)), "food"]);
+    if (w.surface === "earth" && !CLASSIC) {
+      const cs = coldSpell(s.loc, s.t);
+      if (cs) chips.push(["❄️", cs.cold ? `${daysText(cs.days)}<span class="sfx"> left</span>` : daysText(cs.days), cs.cold ? `The cold season: the hearth burns for warmth for about ${daysLong(cs.days)} more.` : `The cold season comes in about ${daysLong(cs.days)}: from then the hearth burns for warmth every night. Lay in firewood and food.`, cs.cold ? "ok" : toneOf(cs.days, 20, 7), "cold"]);
+      const fw = this.c.firewoodDays;
+      if (isFinite(fw)) chips.push(["🔥", daysText(fw), `Firewood: sticks and wood last about ${daysLong(fw)} at today's burn (cooking${cs?.cold ? " and keeping warm" : ""}).`, early(toneOf(fw)), "fire"]);
+    }
+    const key = chips.map((c) => c.slice(0, 2).join("") + c[3]).join("|");
+    if (key === this.outlookKey) return;
+    this.outlookKey = key;
+    box.innerHTML = chips.map(([i, v, tip, tone, kind]) => `<span class="oc ${tone} ${kind}" data-tip="text:${esc(tip)}"><i>${i}</i>${v}</span>`).join("");
+  }
+
   renderQueue() {
     const q = this.queue;
     const key = q.map((x) => x.kind + x.x + x.y).join() + JSON.stringify(this.g.s.r).length;
@@ -613,7 +645,7 @@ export class Hud {
 
   renderHotbar() {
     const slots = this.hotbarSlots();
-    $("hotbar").innerHTML = slots.map((id, i) => `<button type="button" class="hot" data-hot="${id}" data-tip="bld:${id}"><kbd>${pretty(keyFor(`hot${i + 1}`)).replace("Shift ", "⇧")}</kbd><img class="hico" alt="" src="${hotIcon(id)}"><span>${BUILDING[id].name}</span><i class="hcost"></i></button>`).join("") + `<span class="hot-sep"></span><button type="button" class="hot act" data-hotact="nextIdle" data-tip="text:Next idle worker (${pretty(keyFor("nextIdle"))})"><b class="hsym">☺</b><span>Idle</span></button><button type="button" class="hot act" data-hotact="codex" data-tip="text:Encyclopedia (${pretty(keyFor("codex"))})"><b class="hsym">?</b><span>Codex</span></button>`;
+    $("hotbar").innerHTML = slots.map((id, i) => `<button type="button" class="hot" data-hot="${id}" data-tip="bld:${id}"><kbd>${pretty(keyFor(`hot${i + 1}`)).replace("Shift ", "⇧")}</kbd><img class="hico" alt="" src="${hotIcon(id)}"><span>${BUILDING[id].name}</span><i class="hcost"></i></button>`).join("") + `<span class="hot-sep"></span><button type="button" class="hot act" data-hotact="nextIdle" data-tip="text:Next idle worker (${pretty(keyFor("nextIdle"))})"><b class="hsym">☺</b><span>Idle</span><i class="hcount" id="hc-idle"></i></button><button type="button" class="hot act" data-hotact="nextStalled" data-tip="text:Next stopped building: jumps to it and says why (${pretty(keyFor("nextStalled"))})"><b class="hsym">⏸</b><span>Stopped</span><i class="hcount" id="hc-stop"></i></button><button type="button" class="hot act" data-hotact="codex" data-tip="text:Encyclopedia (${pretty(keyFor("codex"))})"><b class="hsym">?</b><span>Codex</span></button>`;
     this.keys.hot = "";
   }
   private renderHotbarState() {

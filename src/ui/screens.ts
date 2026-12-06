@@ -11,7 +11,7 @@ import { CROPS } from "../data/crops";
 import { faunaOf, floraOf, herdOf, hutOf } from "../data/fauna";
 import { FIRE_PER_YEAR, QUAKE_PER_YEAR } from "../data/quakes";
 import { MEDIA } from "../data/writing";
-const pkgVersion = pkg.version.replace(/^0\.0\./, "0.0");
+const pkgVersion = pkg.version.replace(/^0\.0\./, "0.");
 import { ui as uiSound, musicPlayer } from "../audio/audio";
 import { TRACKS, SITUATION_NAME, ERA_STYLE } from "../audio/tracks";
 import { SEASONS } from "../core/calendar";

@@ -6,7 +6,7 @@ import { addCost, autoDesign, craftCost, flightTime, problems, stats } from "../
 import { COOK_FUEL_DAY, MOON_AIR, OVEN_FUEL, type Game } from "../game/game";
 import { CAULDRON_FUEL } from "../science/knapping";
 import { World, NEEDS, type WorldSave } from "./world";
-import { moment, type Moment } from "../core/calendar";
+import { locationOf, moment, type Moment } from "../core/calendar";
 import { History } from "../game/planner";
 import { CARGO_KG, CORE_STORE, MAX_MODULES, TOUR_DAYS, berths, boostLife, scienceDay, useKg } from "../science/station";
 import { DAY, YEAR_DAYS } from "../core/calendar";
@@ -59,6 +59,25 @@ export class Colony {
     g.s.over = { cause, t: g.s.t, year: Math.floor(g.s.year) };
     g.log(`The last of your people is gone. The colony ends in year ${Math.floor(g.s.year)}.`, "bad");
     this.onGameOver();
+  }
+
+  /** v0.332: stick-equivalents the hearth and the cooking fire burn a game minute at a given air temperature */
+  fuelRate(airC: number) {
+    const g = this.game, people = this.earth.workers.length;
+    const thrift = (g.has("fire_keeping") ? 0.75 : 1) * (g.has("mudbrick") ? 0.9 : 1);
+    const warm = airC < 12 ? NEEDS.fuelPerDegree * (12 - airC) * people * thrift : 0;
+    const cook = g.has("cooking") ? (COOK_FUEL_DAY / DAY) * people * (g.has("earth_ovens") && g.ovenStones ? OVEN_FUEL : 1) * (g.has("sheet_metal") ? CAULDRON_FUEL : 1) : 0;
+    return warm + cook;
+  }
+  /** v0.332: days the sticks and wood in store last at today's mean temperature (Infinity if nothing burns) */
+  get firewoodDays() {
+    const g = this.game, mean = this.earth.env?.meanC ?? this.earth.airC;
+    // nights burn even when the day is mild: average over the place's real day-night swing
+    const amp = locationOf(g.s.loc).dayRange / 2;
+    let use = 0; for (let i = 0; i < 8; i++) use += this.fuelRate(mean + amp * Math.cos((i / 8) * 2 * Math.PI)) * DAY / 8;
+    if (use <= 0) return Infinity;
+    const stock = g.s.r.sticks + g.s.r.wood / (heatFactor(STICK_M) / Math.max(0.2, this.earth.woodHeat));
+    return stock / use;
   }
 
   /** Keep the camp hearth burning when it's cold: sticks first, then wood. */

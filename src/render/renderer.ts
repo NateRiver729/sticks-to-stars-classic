@@ -56,6 +56,9 @@ const PALETTE: Record<"earth" | "moon", Record<number, RGB>> = {
 /** terrain is pre-painted at this many pixels per tile, then scaled up */
 const TP = 8;
 
+/** v0.331: one mark per reason a building has stopped: ↑ output full, ⚡ no power, ° too cold a furnace, ~ season, ? inputs */
+const STALL_GLYPH: Record<string, string> = { full: "↑", inputs: "?", power: "⚡", heat: "°", season: "~", flooded: "≈", exhausted: "×", noherd: "∅", tubes: "!" };
+
 export class Renderer {
   cam: Camera;
   private terrain: HTMLCanvasElement;
@@ -947,6 +950,9 @@ export class Renderer {
       if (fx1 > fx0 && fy1 > fy0) c.drawImage(fog, fx0 * FS, fy0 * FS, (fx1 - fx0) * FS, (fy1 - fy0) * FS, fx0 * T, fy0 * T, (fx1 - fx0) * T, (fy1 - fy0) * T);
     }
 
+    // v0.331: a small badge over any building that has stopped, saying why at a glance (Factorio's status icons)
+    this.drawStalls(c, w, x0, y0, x1, y1, time);
+
     // floating numbers
     // v0.120: drawn at screen size, not scaled with the zoom: at close zoom the scaled outline swamped the letters.
     // They ease up and fade out instead of sliding at a constant speed.
@@ -1237,6 +1243,28 @@ export class Renderer {
       if (this.flash <= 0 && Math.random() < dt * 0.08) this.flash = 0.25;
       if (this.flash > 0) { this.flash -= dt; c.fillStyle = `rgba(230,235,255,${Math.max(0, this.flash) * 1.4})`; c.fillRect(0, 0, W, H); }
     }
+  }
+  private drawStalls(c: CanvasRenderingContext2D, w: World, x0: number, y0: number, x1: number, y1: number, time: number) {
+    const m = c.getTransform(), dpr = c.canvas.clientWidth ? c.canvas.width / c.canvas.clientWidth : 1;
+    let any = false;
+    const stalls = w.stalls();
+    if (!stalls.size) return;
+    for (const b of w.buildings) {
+      const size = BUILDING[b.kind].size;
+      if (b.x + size < x0 || b.x > x1 || b.y + size < y0 || b.y > y1) continue;
+      const why = stalls.get(b.uid);
+      if (!why) continue;
+      if (!any) { c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.textAlign = "center"; c.textBaseline = "middle"; any = true; }
+      const glyph = STALL_GLYPH[why] ?? "!", r = 8 * dpr;
+      const x = m.a * (b.x + size / 2) * T + m.e, y = m.d * b.y * T + m.f - 6 * dpr;
+      // a slow breath, not a blink: calm enough to leave on screen
+      const k = 0.75 + 0.25 * Math.sin(time / 700 + b.uid);
+      c.globalAlpha = k;
+      c.fillStyle = "rgba(14,16,24,.85)"; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
+      c.lineWidth = 1.5 * dpr; c.strokeStyle = why === "full" ? "#7fb3e6" : "#e9a23b"; c.stroke();
+      c.fillStyle = "#f2efe6"; c.font = `700 ${Math.round(10 * dpr)}px 'IBM Plex Sans', sans-serif`; c.fillText(glyph, x, y + 0.5 * dpr);
+    }
+    if (any) { c.globalAlpha = 1; c.restore(); }
   }
   /** Crates of finished goods stacked beside a building, waiting for a hauler. */
   private drawPile(uid: number, x: number, y: number) {

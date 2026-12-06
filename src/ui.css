@@ -1022,3 +1022,23 @@ body[data-view="tech"] .toasts { right: auto; left: 22px; }
 .cx-cnote { font: 11px var(--mono); color: #6d7488; margin-bottom: 6px; }
 /* v0.329: the Classic app says so beside the name */
 body.classic .brand h1::after { content: "CLASSIC"; margin-left: 8px; font-size: .55em; letter-spacing: .14em; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--ember); color: var(--ember); vertical-align: middle; }
+/* v0.332: the outlook strip, days of food, days to the cold season, days of firewood */
+.stat.outlook { display: flex; gap: 6px; align-items: center; }
+.stat.outlook:empty { display: none; }
+.oc { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border-radius: 999px; border: 1px solid var(--line); background: color-mix(in srgb, var(--panel-solid) 70%, transparent); font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: .82em; white-space: nowrap; transition: border-color .6s ease, color .6s ease; }
+.oc i { font-style: normal; font-size: .95em; }
+.oc.warn { border-color: color-mix(in srgb, var(--warn) 65%, transparent); color: var(--warn); }
+.oc.bad { border-color: color-mix(in srgb, var(--bad) 70%, transparent); color: var(--bad); animation: ocpulse 2.4s ease-in-out infinite; }
+@keyframes ocpulse { 50% { border-color: color-mix(in srgb, var(--bad) 25%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .oc.bad { animation: none; } }
+.topbar.tb7 .oc { padding: 1px 6px 1px 4px; }
+.topbar.tb2 .oc .sfx { display: none; }
+.topbar.tb5 .oc.cold { display: none; }
+.topbar.tb6 .oc.ok { display: none; }
+.topbar.tb7 .oc:not(.bad) { display: none; }
+.topbar.tb8 .stat.outlook { display: none; }
+/* v0.333: counts on the Idle and Stopped cyclers */
+.hot .hcount { position: absolute; top: 2px; right: 3px; min-width: 15px; padding: 0 4px; border-radius: 8px; background: var(--warn); color: #1a1408; font: 600 9.5px/14px var(--mono); font-style: normal; text-align: center; }
+.hot .hcount:empty { display: none; }
+.hot.act.quiet { opacity: .55; }
+.hot.act.quiet:hover { opacity: 1; }

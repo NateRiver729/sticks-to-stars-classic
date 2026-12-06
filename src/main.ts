@@ -231,6 +231,7 @@ function setView(v: View) {
   fitTop();
 }
 /** Squeeze the top bar onto one row: drop the least needed parts first, and fold rarely used tools into a ⋯ menu. */
+let stallTurn = -1;
 const TB_LEVELS = ["tb1", "tb2", "tb3", "tb4", "tb5", "tb6", "tb7", "tb8"];
 function foldTools(fold: boolean) {
   const tools = document.querySelector(".tools")!, menu = $("ovfmenu"), more = $("morebtn");
@@ -354,6 +355,14 @@ const actions = {
     if (!idle.length) { notes.push("people", "Everyone has a job.", when(), undefined, true); return; }
     const i = (idle.indexOf(renderer.selected!) + 1) % idle.length;
     actions.select(idle[i]); renderer.lookAt(idle[i].x, idle[i].y);
+  },
+  /** v0.333: jump to the next building whose workers are all held up, and open it */
+  nextStalled() {
+    const w = world(), st = w.stalls(), list = w.buildings.filter((b) => st.has(b.uid));
+    if (!list.length) { notes.push("people", "Nothing is stopped: every staffed building is working.", when(), undefined, true); return; }
+    stallTurn = (stallTurn + 1) % list.length;
+    const b = list[stallTurn], size = BUILDING[b.kind].size;
+    renderer.lookAt(b.x + size / 2, b.y + size / 2); actions.openBuilding(b);
   },
   selectIdle() {
     const idle = world().workers.filter((u) => !u.job);
@@ -887,6 +896,7 @@ $("hotbar").addEventListener("click", (e) => {
   if (!b) return;
   if (b.dataset.hot) actions.place(b.dataset.hot);
   if (b.dataset.hotact === "nextIdle") actions.nextIdle();
+  if (b.dataset.hotact === "nextStalled") actions.nextStalled();
   if (b.dataset.hotact === "codex") hud.codexP.toggle();
 });
 
@@ -966,6 +976,7 @@ function run(action: string): boolean {
     case "home": if (surface) { const w = world(); renderer.lookAt(w.camp.x + 1, w.camp.y + 1); } return true;
     case "nextIdle": actions.nextIdle(); return true;
     case "selectIdle": actions.selectIdle(); return true;
+    case "nextStalled": actions.nextStalled(); return true;
     case "selectAll": if (surface) actions.selectMany([...world().workers]); return true;
     case "copy": if (hud.building) actions.copyStaff(hud.building); return true;
     case "paste": if (hud.building) actions.pasteStaff(hud.building); return true;

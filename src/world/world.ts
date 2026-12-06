@@ -306,6 +306,10 @@ export const JOB = Object.fromEntries(JOBS.map((j) => [j.id, j])) as Record<stri
 
 /** game minutes the resource rates are averaged over */
 const RATE_TAU = 30;
+/** v0.330: the first winters are gentler while the camp finds its feet (Timberborn ramps its droughts the
+ *  same way): cold hurts half as fast in the first year, three quarters in the second, fully from the third */
+export function firstWinters(t: number) { return Math.min(1, 0.5 + 0.25 * Math.floor(Math.max(0, t) / (365 * DAY))); }
+
 /** v0.328: a lone collapse: a day lying still, waking weak */
 export const COLLAPSE_S = DAY, COLLAPSE_HP = 25;
 
@@ -654,6 +658,29 @@ export class World {
   /** v0.147: a trade's own tools: what a job loses without them */
   /** v0.155: what the colony's tools do for a trade. Woodcutters need a hafted axe for leverage, and better methods give
    *  keener axes; gatherers cut faster with finished tools from the knapping floor, by method; hunters need points. */
+  /** v0.331: why a staffed building has stopped, when every worker in it is held up (null while anyone works) */
+  /** v0.333: every stopped building and why, in one pass over the people (for the badges and the cycler) */
+  stalls(): Map<number, string> {
+    const why = new Map<number, string>(), ok = new Set<number>();
+    for (const u of this.units) {
+      if (u.building == null || u.state !== "station" || ok.has(u.building)) continue;
+      const w = u.waiting ?? (u.timer > 0 ? undefined : "inputs");
+      if (!w || w === "growing" || w === "fitting" || w === "debugging") { ok.add(u.building); why.delete(u.building); continue; }
+      if (!why.has(u.building)) why.set(u.building, w);
+    }
+    return why;
+  }
+  stallOf(b: PlacedBuilding): string | null {
+    let why: string | null = null;
+    for (const u of this.units) {
+      if (u.building !== b.uid || u.state !== "station") continue;
+      // a station worker with no work in hand and no other reason is short of materials (as the people panel says)
+      const w = u.waiting ?? (u.timer > 0 ? undefined : "inputs");
+      if (!w || w === "growing" || w === "fitting" || w === "debugging") return null;
+      why ??= w;
+    }
+    return why;
+  }
   toolFactor(jobId: string) {
     if (CLASSIC) return 1; // v0.329: Classic has no tools to wear out
     if (this.surface === "moon") return jobId === "moonminer" || jobId === "regolithminer" ? (this.game.has("spacesuits") && this.suited ? SUITED : 1) * (this.screened ? SCREENED : 1) * (jobId === "regolithminer" && this.sintered ? SINTERED : 1) : jobId === "iceminer" && this.icebitted ? ICEBITTED : jobId === "lunarscientist" && this.beamed ? BEAMED : (jobId === "o2tech" || jobId === "watertech") && this.grown ? GROWN : 1;
@@ -1280,7 +1307,7 @@ export class World {
       if (asleep && hasBed) felt = this.fireLit ? Math.max(felt + N.roof, 14) : felt + N.roof; // a heated shelter stays livable even at -40 °C
       if (felt < N.comfort) u.warm = Math.max(0, u.warm - ((N.comfort - felt) * dt) / (30 * 60));
       else u.warm = Math.min(1, u.warm + dt / 60);
-      if (u.warm <= 0) { hurt += (100 * (N.comfort - felt) * dt) / (10 * DAY); cause = "the cold"; u.ailing = "cold"; }
+      if (u.warm <= 0) { hurt += ((100 * (N.comfort - felt) * dt) / (10 * DAY)) * firstWinters(g.s.t); cause = "the cold"; u.ailing = "cold"; }
     } else {
       u.warm = 1;
       if (g.s.r.oxygen <= 0) { hurt += (100 / 120) * dt; cause = "lack of air"; u.ailing = "breathless"; }

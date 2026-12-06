@@ -53,6 +53,7 @@ export const ACTIONS: Action[] = [
   { id: "selectAll", label: "Select everyone here", group: "People", key: "Ctrl+KeyA" },
   { id: "copy", label: "Copy building staffing", group: "Building", key: "Ctrl+KeyC" },
   { id: "paste", label: "Paste building staffing", group: "Building", key: "Ctrl+KeyV" },
+  { id: "nextStalled", label: "Next stopped building", group: "Building", key: "Comma" },
   { id: "demolish", label: "Demolish selected building", group: "Building", key: "Delete" },
   { id: "rotateTab", label: "Next panel tab", group: "Interface", key: "Tab" },
   { id: "viewEarth", label: "Earth view", group: "Views", key: "KeyG" },
