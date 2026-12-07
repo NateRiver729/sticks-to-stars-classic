@@ -49,7 +49,8 @@ const JOB_EDIT: Record<string, Partial<Job>> = {
 };
 export function classicJobs(list: Job[]): Job[] {
   if (!CLASSIC) return list;
-  if (EMPTY) return [];
+  // 2026-12-07 restart #4: one person gathers fallen sticks and loose stones, one trip per click
+  if (EMPTY) return list.filter((j) => j.id === "gatherer").map((j) => ({ ...j, verb: "Gather sticks and stones", nodes: ["deadwood", "rock"], outputs: { sticks: 1, stones: 1 }, finds: undefined }));
   return list.filter((j) => j.surface === "earth" && j.id in JOB_EDIT).map((j) => {
     const e = { ...j, ...JOB_EDIT[j.id] };
     if (e.inputs) e.inputs = amounts(e.inputs);

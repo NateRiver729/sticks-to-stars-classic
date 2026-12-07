@@ -1,0 +1,30 @@
+// 2026-12-07 restart, plan item #4: one person gathers sticks and stones on the real Earth, one trip per click.
+// Real numbers: a person carries an armful of dry fallen sticks (about 8 kg, some 20 sticks of 0.4 kg) or two
+// or three hand-sized stones (about 2 kg each). They walk at the speed Tobler's hiking function gives for the
+// slope (5 km/h on the flat), slower through woodland, scrub, sand and snow.
+import { Tile } from "./map";
+
+/** sticks in one armful, stones in one trip */
+export const LOAD_OF: Record<string, number> = { deadwood: 20, rock: 3 };
+/** game minutes to pick up one load, searching the ground round the spot: about a quarter hour for an 8 kg
+ *  armful of dry wood in good woodland (roughly 30 kg an hour by hand), less for a few stones */
+export const PICK_MIN: Record<string, number> = { deadwood: 15, rock: 10 };
+/** what lies at one spot when nobody has been there: sticks of fallen wood, loose stones */
+export const SPOT_STOCK: Record<string, [number, number]> = { deadwood: [60, 120], rock: [6, 15] };
+/** Fallen wood builds back from branches the wind brings down: coarse woody debris falls at roughly 1-2 t a
+ *  hectare a year in temperate woodland, about 40 sticks a year on the patch one spot stands for. Per game minute. */
+export const DEADWOOD_REGROW = 40 / (365 * 1440);
+/** metres in a tile */
+export const TILE_M = 10;
+
+/** Tobler's hiking function: walking speed in km/h for a slope (rise over run, + uphill) */
+export const tobler = (slope: number) => 6 * Math.exp(-3.5 * Math.abs(slope + 0.05));
+/** km/h -> tiles a game minute (one simulated second is one game minute) */
+export const kmhToTiles = (kmh: number) => (kmh * 1000) / 60 / TILE_M;
+/** walking on flat open ground, tiles a game minute (5.04 km/h -> 8.4) */
+export const FLAT_TILES = kmhToTiles(tobler(0));
+/** how much harder a tile is to cross than open grass (1 = grass) */
+export function groundDrag(tile: number, snow: boolean) {
+  const t = tile === Tile.Forest ? 1.35 : tile === Tile.Hill ? 1.25 : tile === Tile.Sand ? 1.2 : 1;
+  return t * (snow ? 1.5 : 1);
+}

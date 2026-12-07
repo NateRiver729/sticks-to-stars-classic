@@ -1,3 +1,4 @@
+import { EMPTY } from "../core/mode";
 // Draws the world onto the main canvas each frame.
 import { predatorOf } from "../science/predators";
 import { clayOf, kilnC, ware } from "../science/ceramics";
@@ -753,13 +754,19 @@ export class Renderer {
       const px = lx * T + 4, py = ly * T + T - 3;
       items.push({ y: py, draw: () => drawLampPost(c, lamp.id, px, py, w.lampsLit > 0, t) });
     }
-    const stock = Object.values(g.s.r).reduce((a, b) => a + b, 0);
+    const stock = EMPTY ? 0 : Object.values(g.s.r).reduce((a, b) => a + b, 0); // restart #4: the heaps show what's been gathered, not crates
     const rods = w.surface === "earth" && g.has("lightning_rods");
     const rocketReady = w.surface === "earth" && (g.s.r.parts >= 8 && g.s.r.fuel >= 40);
     for (const b of w.buildings) {
       const size = BUILDING[b.kind].size;
       if (b.x + size < x0 || b.x > x1 || b.y + size < y0 || b.y > y1 + 2) continue;
       items.push({ y: (b.y + size) * T - 1, draw: () => { drawBuilding(c, b.kind, b.x * T, b.y * T, size, t, busyBuildings.has(b.uid) || (w.powerUsed.get(b.uid) ?? 0) > 0, { stock: b.kind === "gasworks" ? g.s.r.gas : b.kind === "library" ? g.s.r.texts : b.kind === "icehouse" ? g.s.iceKg ?? 0 : stock, cone: b.kind === "icehouse" && g.has("yakhchal") && (g.s.loc === "nile" || g.s.loc === "outback" || g.s.loc === "aegean"), pot: b.kind === "potteryard" ? potColor(g.s.loc, g.has) : undefined, glow: b.kind === "glasshouse" && w.glassCoal > 0, wood: b.kind === "camp" && w.surface === "earth" ? { kg: g.s.r.wood, m: g.s.grade.woodM ?? 0.45, shed: g.has("woodsheds") } : undefined, rocketReady, spin: w.powerAvail.get(b.uid) ?? 0, sw: b.machine?.parts.switching, field: b.field && { stage: b.field.stage, grown: b.field.crop && CROP[b.field.crop] ? b.field.gdd / CROP[b.field.crop].gdd : 0, weeds: b.field.weeds, crop: b.field.crop, salt: b.field.ece ?? 0.5, stooks: b.field.stooks ?? 0, last: b.field.last, scare: g.has("scarecrows"), birds: !!b.field.crop && CROP[b.field.crop]?.res === "grain" && (b.field.stage === "ripe" || b.field.gdd >= 0.8 * (CROP[b.field.crop]?.gdd ?? 1e9)) } }); this.drawPile(b.uid, (b.x + size) * T, (b.y + size) * T); if (rods && STRUCTURE[b.kind]) drawRod(c, (b.x + size / 2) * T, roofTop(b.y, size) * T + 2, w.bolt?.uid === b.uid && time - this.boltAt < 600); } });
+    }
+    // 2026-12-07 restart #4: what the person brings home lies in two heaps by the starting spot
+    if (EMPTY && !moon) for (const b of w.buildings) if (b.kind === "camp") {
+      const sx = (b.x + 2.7) * T, sy = (b.y + 2.25) * T, kx = (b.x - 0.3) * T, ky = (b.y + 2.35) * T;
+      if (g.s.r.sticks >= 1) items.push({ y: sy, draw: () => drawStickHeap(c, sx, sy, g.s.r.sticks) });
+      if (g.s.r.stones >= 1) items.push({ y: ky, draw: () => drawStoneHeap(c, kx, ky, g.s.r.stones, w.rockAt(b.x, b.y).color) });
     }
     if (!moon && motionOK()) this.updateCritters(w, x0, y0, x1, y1, t);
     // v0.67: the animals that really live there
@@ -1737,4 +1744,38 @@ const LEAF = ["#d9772b", "#c4482a", "#e3a93a", "#b9662a", "#d8b04a"];
 
 function mulberry(a: number) {
   return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+/** a seeded 0..1 for the heaps, so each stick and stone keeps its place as the heap grows */
+const heapRand = (i: number, k: number) => { const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return x - Math.floor(x); };
+/** 2026-12-07 restart #4: fallen sticks heaped by the starting spot, one stroke for every few sticks, rising into a mound */
+function drawStickHeap(c: CanvasRenderingContext2D, x: number, y: number, sticks: number) {
+  const n = Math.min(160, Math.ceil(sticks / 3)), R = T * (0.35 + 0.9 * Math.sqrt(n / 160));
+  c.save();
+  c.fillStyle = "rgba(0,0,0,.18)"; c.beginPath(); c.ellipse(x, y + 1, R * 1.05, R * 0.38, 0, 0, 7); c.fill();
+  c.lineCap = "round";
+  for (let i = 0; i < n; i++) {
+    // later sticks land higher up the mound, nearer its middle
+    const f = i / Math.max(1, n), a = heapRand(i, 1) * Math.PI * 2, r = Math.sqrt(heapRand(i, 2)) * R * (1 - f * 0.55);
+    const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r * 0.36 - f * R * 0.55;
+    const ang = heapRand(i, 3) * Math.PI, len = T * (0.28 + heapRand(i, 4) * 0.3);
+    const tone = 70 + Math.floor(heapRand(i, 5) * 50);
+    c.strokeStyle = `rgb(${tone + 40},${tone + 12},${tone - 20})`; c.lineWidth = Math.max(1, T * 0.055);
+    c.beginPath(); c.moveTo(px - Math.cos(ang) * len / 2, py - Math.sin(ang) * len * 0.35 / 2); c.lineTo(px + Math.cos(ang) * len / 2, py + Math.sin(ang) * len * 0.35 / 2); c.stroke();
+  }
+  c.restore();
+}
+/** 2026-12-07 restart #4: loose stones heaped by the starting spot, one for each stone up to a cairn's worth */
+function drawStoneHeap(c: CanvasRenderingContext2D, x: number, y: number, stones: number, color: string) {
+  const n = Math.min(90, Math.ceil(stones)), R = T * (0.22 + 0.55 * Math.sqrt(n / 90));
+  c.save();
+  c.fillStyle = "rgba(0,0,0,.18)"; c.beginPath(); c.ellipse(x, y + 1, R * 1.1, R * 0.4, 0, 0, 7); c.fill();
+  for (let i = 0; i < n; i++) {
+    const f = i / Math.max(1, n), a = heapRand(i, 6) * Math.PI * 2, r = Math.sqrt(heapRand(i, 7)) * R * (1 - f * 0.6);
+    const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r * 0.38 - f * R * 0.6, s = T * (0.07 + heapRand(i, 8) * 0.06);
+    c.fillStyle = color; c.beginPath(); c.ellipse(px, py, s * 1.25, s, heapRand(i, 9) * 3, 0, 7); c.fill();
+    c.fillStyle = "rgba(255,255,255,.18)"; c.beginPath(); c.ellipse(px - s * 0.3, py - s * 0.35, s * 0.55, s * 0.35, 0, 0, 7); c.fill();
+    c.strokeStyle = "rgba(0,0,0,.28)"; c.lineWidth = 0.7; c.beginPath(); c.ellipse(px, py, s * 1.25, s, heapRand(i, 9) * 3, 0, 7); c.stroke();
+  }
+  c.restore();
 }

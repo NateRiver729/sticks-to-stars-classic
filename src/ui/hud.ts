@@ -1,3 +1,4 @@
+import { LOAD_OF } from "../world/gather";
 import { CLASSIC, EMPTY } from "../core/mode";
 // The interface over the surface views, built on dockable panels:
 //   Colony (stock, people, build), Selection, Tracker, Build queue, Chronicle, Notifications, Encyclopedia,
@@ -695,10 +696,12 @@ export class Hud {
         const sy = w.seasonYield(n.type); if (sy !== 1) rows.push(["This season", `${Math.round(sy * 100)}%`]);
         if (k.requires && !g.has(k.requires)) rows.push(["Needs", k.requires.replace(/_/g, " ")]);
         // 2026-12-07 restart: nothing can be gathered yet, so only what the thing is, not what it gives
-        if (EMPTY) { const keep = new Set(["Wood", "Ground", "Stone"]); rows.splice(0, rows.length, ...rows.filter((r) => keep.has(r[0]))); }
+        const picks = EMPTY && !!LOAD_OF[n.type];
+        if (EMPTY) { const keep = new Set(picks ? ["Ground", "Stone"] : ["Wood", "Ground", "Stone"]); rows.splice(0, rows.length, ...rows.filter((r) => keep.has(r[0]))); }
+        if (picks) rows.unshift(["Here", n.type === "deadwood" ? `about ${Math.floor(n.amount)} sticks` : `${Math.floor(n.amount)} stones`], ["One trip", n.type === "deadwood" ? `an armful, ${LOAD_OF.deadwood} sticks (about 8 kg)` : `${LOAD_OF.rock} stones (about 6 kg)`]);
         const title = fl ? fl.name : k.name, key = `n${n.id}:${rows.map((r) => r[1]).join("|")}`;
         this.selP.el.querySelector(".win-title")!.innerHTML = `Selected <span class="sel-what">${esc(title)}</span>`;
-        if (box.dataset.key !== key) { box.dataset.key = key; box.innerHTML = `<table class="nfacts">${rows.map(([a, b]) => `<tr><td>${a}</td><td>${esc(b)}</td></tr>`).join("")}</table>${fl ? `<p class="hint">${fl.note}</p>` : ""}<p class="hint">${EMPTY ? "Scenery for now: nothing can be gathered yet." : "Click to send the next free person."}</p>`; }
+        if (box.dataset.key !== key) { box.dataset.key = key; box.innerHTML = `<table class="nfacts">${rows.map(([a, b]) => `<tr><td>${a}</td><td>${esc(b)}</td></tr>`).join("")}</table>${fl ? `<p class="hint">${fl.note}</p>` : ""}<p class="hint">${EMPTY && !picks ? "Scenery for now: nothing can be gathered here." : EMPTY ? (n.type === "deadwood" ? "Fallen wood builds back slowly over a year or two. " : "Stones don't come back. ") + "Click to send your person for one load." : "Click to send the next free person."}</p>`; }
         return;
       }
       this.selP.el.querySelector(".win-title")!.textContent = "Selected";
@@ -789,7 +792,9 @@ export class Hud {
       chain(s.r.food > g.population * FOOD_PER_PERSON * DAY * 8 && s.r.drymeat < g.population * 20, "smokerack", "smoker", "🥩", "put the surplus by", "Fresh food rots in days; dried meat keeps a year");
     }
     // v0.326: one person and a food goal already says "click a bush": don't say it twice
-    if (EMPTY) goals.push({ icon: "🌍", text: "Nothing to do yet", sub: "Look around the world. Each piece of the game comes back one step at a time." });
+    if (EMPTY) goals.push(g.s.r.sticks + g.s.r.stones < 1
+      ? { icon: "🪵", text: "Gather sticks and stones", sub: "Click fallen branches or loose stones on the map. Your person walks there and carries one load home." }
+      : { icon: "🪵", text: `${Math.floor(g.s.r.sticks)} sticks, ${Math.floor(g.s.r.stones)} stones by the starting spot`, sub: "Nothing uses them yet: fire comes next in the plan. Keep gathering, or look around the world." });
     else if (idle && !(g.population <= 1 && goals.some((x) => x.act === "node:berry"))) goals.push({ icon: "🙋", text: `${idle} ${idle === 1 ? "person has" : "people have"} nothing to do`, sub: "Click to find them, then pick a job on the card beside them", act: "idle:" });
     if (g.population >= g.housing) { const bed = BUILDINGS.filter((b) => b.housing && b.surface === w.surface && g.has(b.requires) && b.max !== 0).sort((a, b) => (b.housing ?? 0) - (a.housing ?? 0))[0]; if (bed) goals.push({ icon: "🛏", text: `Build a ${bed.name.toLowerCase()} so the next person has a bed`, sub: `Sleeps ${bed.housing}`, act: `build:${bed.id}` }); }
     const tight = (Object.keys(s.r) as ResourceId[]).filter((k) => Number.isFinite(g.cap(k)) && s.r[k] >= g.cap(k) * 0.9);
@@ -1031,7 +1036,8 @@ export class Hud {
         // 2026-12-07 restart: trees, bushes and stones are scenery until gathering comes back
         const wd = n.type === "tree" && w.surface === "earth" ? w.woodOf(n) : undefined;
         const SCENERY: Record<string, string> = { tree: "A tree", deadwood: "Fallen branches", berry: "A bush", grass: "Tall grass", rock: "Loose stones" };
-        html = `<b>${wd ? `${esc(wd.name.replace("scots", "Scots"))} tree` : SCENERY[n.type] ?? NODE_KIND[n.type].name}</b>${n.type === "rock" && w.surface === "earth" ? ` · ${w.rockAt(n.x, n.y).name.toLowerCase()}` : ""}`;
+        const left = n.type === "deadwood" ? ` · about ${Math.floor(n.amount)} sticks` : n.type === "rock" ? ` · ${Math.floor(n.amount)} stone${Math.floor(n.amount) === 1 ? "" : "s"}` : "";
+        html = `<b>${wd ? `${esc(wd.name.replace("scots", "Scots"))} tree` : SCENERY[n.type] ?? NODE_KIND[n.type].name}</b>${n.type === "rock" && w.surface === "earth" ? ` · ${w.rockAt(n.x, n.y).name.toLowerCase()}` : ""}${left}`;
       } else if (n) {
         const k = NODE_KIND[n.type];
         const need = !w.game.has(k.requires) ? ` · needs ${k.requires!.replace(/_/g, " ")}` : "";

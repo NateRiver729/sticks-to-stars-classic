@@ -5,6 +5,7 @@
 //
 // Map tiles are counted from the place the game started: tile (gx, gy) is gx*10 m east and gy*10 m
 // south of it. East-west wraps all the way round the globe.
+import { SPOT_STOCK } from "./gather";
 import type { NodeType } from "../data/types";
 import { ROCK_INDEX } from "../science/rocks";
 import { TILE_M } from "../science/vehicles";
@@ -187,7 +188,9 @@ function rawPatch(E: Earth, o: Origin, ox: number, oy: number, w: number, h: num
   let id = firstId;
   const put = (type: NodeType, x: number, y: number, gx: number, gy: number) => {
     const r1 = hash(gx, gy, 51), r2 = hash(gx, gy, 52), r3 = hash(gx, gy, 53);
-    nodes.push({ id: id++, type, x, y, amount: 1, max: 1, ox: (r1 - 0.5) * 0.3, oy: (r2 - 0.5) * 0.3, scale: 0.85 + r3 * 0.3 });
+    // 2026-12-07 restart #4: fallen branches and loose stones hold what one spot really has; the rest is scenery
+    const st = SPOT_STOCK[type], amt = st ? Math.round(st[0] + (st[1] - st[0]) * hash(gx, gy, 54)) : 1;
+    nodes.push({ id: id++, type, x, y, amount: amt, max: amt, ox: (r1 - 0.5) * 0.3, oy: (r2 - 0.5) * 0.3, scale: 0.85 + r3 * 0.3 });
   };
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
     const i = y * w + x, t = tiles[i], gx = ox + x, gy = oy + y, p = hash(gx, gy, 50), k = tint[i];
@@ -197,6 +200,7 @@ function rawPatch(E: Earth, o: Origin, ox: number, oy: number, w: number, h: num
       const tree = coarse(gx, gy, "tree") / 100;
       if (p < 0.016) put("grass", x, y, gx, gy); else if (p < 0.024 && k !== Tint.Desert) put("berry", x, y, gx, gy); else if (p < 0.03) put("rock", x, y, gx, gy);
       else if (p < 0.03 + 0.03 * tree) put("tree", x, y, gx, gy);
+      else if (p < 0.03 + 0.036 * tree) put("deadwood", x, y, gx, gy); // a fallen limb under the odd tree out in the open
     } else if (t === Tile.Hill) { if (p < 0.1) put("rock", x, y, gx, gy); }
     else if (t === Tile.Sand && k === Tint.Desert && p < 0.006) put("rock", x, y, gx, gy);
   }

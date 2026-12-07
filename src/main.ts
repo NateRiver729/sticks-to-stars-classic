@@ -162,6 +162,7 @@ function wireSurvival(w: World) {
   w.onField = (b, what) => { if (what !== "harvest") { notes.push("discovery", what === "ripe" ? "A field is ripe: reap it before the grain sheds." : "Frost killed a crop.", when(), { surface: w.surface, x: b.x + 1, y: b.y + 1 }); event(what === "ripe" ? "ripe" : "disaster", what === "ripe" ? "a field is ripe" : "frost killed a crop"); } };
   w.onInjury = (u) => { notes.push("people", `${u.name} was hurt and needs rest.`, when(), { surface: w.surface, x: u.x, y: u.y }); event("injury", `${u.name} was hurt`); };
   w.onSample = () => sfx("coin", 0.4);
+  w.onDeliver = (u) => { const cam = renderer.cam, d = Math.hypot(u.x * T - cam.x, u.y * T - cam.y); if (d < 600 / cam.zoom) sfx("drop", Math.min(1, cam.zoom / 2) * 0.9); };
   w.onFind = (u, n) => { sfx("coin", 0.7); notes.push("discovery", `${u.name} found a buried ${NODE_KIND[n.type].name.toLowerCase()}.`, when(), { surface: w.surface, x: n.x, y: n.y }); event("find", `${u.name} found ore`); };
 }
 function gameOver() {
@@ -567,7 +568,7 @@ function workSounds(dt: number) {
   const job = u.job ?? "";
   const vol = Math.min(1, cam.zoom / 2) * 0.8;
   const stone = job === "gatherer" && u.node != null && w.nodes.find((n) => n.id === u.node)?.type;
-  sfx(job === "fisher" ? "splash" : job === "hunter" ? "spear" : job === "weaver" ? "loom" : job === "tanner" ? "scrape" : stone === "flint" || stone === "rock" ? "knap" : stone === "grass" ? "scrape" : job === "woodcutter" ? "chop" : ["miner", "coalminer", "moonminer", "iceminer", "gatherer"].includes(job) ? "pick" : "dig", vol);
+  sfx(job === "fisher" ? "splash" : job === "hunter" ? "spear" : job === "weaver" ? "loom" : job === "tanner" ? "scrape" : stone === "deadwood" ? "snap" : stone === "flint" || stone === "rock" ? "knap" : stone === "grass" ? "scrape" : job === "woodcutter" ? "chop" : ["miner", "coalminer", "moonminer", "iceminer", "gatherer"].includes(job) ? "pick" : "dig", vol);
 }
 
 // ---------- screens: main menu, pause, settings, saves, stats ----------

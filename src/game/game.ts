@@ -222,7 +222,7 @@ export class Game {
 
   constructor(state?: GameState, public random: () => number = Math.random) {
     this.s = state ?? freshState();
-    if (!this.s.log.length) this.log(EMPTY ? "One person, alone on Earth with nothing. There is nothing to do yet: the game is being rebuilt one piece at a time." : "One person, alone on Earth with nothing. Click a branch, rock, tuft of grass or berry bush and they will go and gather it.", "hi");
+    if (!this.s.log.length) this.log(EMPTY ? "One person, alone on Earth with nothing. Click fallen branches or loose stones to send them for a load." : "One person, alone on Earth with nothing. Click a branch, rock, tuft of grass or berry bush and they will go and gather it.", "hi");
   }
 
   has = (id?: string) => !id || id in this.s.techs;
@@ -354,6 +354,7 @@ export class Game {
   /** work speed against the original pace (1 in tests and old saves) */
   get pace() { return this.s.pace ?? 1; }
   gainXP(n: number) {
+    if (EMPTY) return; // 2026-12-07 restart: XP and levels come back with plan item #5
     // a slower pace slows levelling twice: less is made, and each thing made counts for less
     this.s.xp += n * Math.sqrt(this.pace);
     while (this.s.xp >= this.xpFor(this.s.level)) {
@@ -591,7 +592,8 @@ export class Game {
 export const ERA_YEAR = [-10000, -3000, 0, 1800, 1870, 1900, 1960, 1990, 2010];
 
 /** Resources that are ideas or flows rather than things you stack. */
-export const UNCAPPED = new Set<string>(["knowledge"]);
+// 2026-12-07 restart #4: sticks and stones lie in a heap on open ground: no store to fill yet
+export const UNCAPPED = new Set<string>(EMPTY ? ["knowledge", "sticks", "stones"] : ["knowledge"]);
 /** what tanks hold */
 export const LIQUIDS = new Set<string>(["water", "acid", "tar", "oil", "fuel"]);
 /** Storage space for one resource given how many of each building you have. */

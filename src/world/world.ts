@@ -1,6 +1,7 @@
 import { CLASSIC, EMPTY } from "../core/mode";
 import { earth } from "./earth";
 import { groundPatch, nearestDry, type GroundPatch, type Origin } from "./ground";
+import { LOAD_OF, PICK_MIN, SPOT_STOCK, FLAT_TILES, tobler, groundDrag } from "./gather";
 import { originOf } from "../core/calendar";
 import { CLASSIC_NODES } from "../data/classic";
 // A living surface (Earth or the Moon): map, buildings and the people walking around in it.
@@ -200,6 +201,8 @@ export interface Unit {
   orderNode?: number;
   /** v0.180: sent by a click for one trip; free again once the load is home (a job chosen on purpose sticks) */
   once?: boolean;
+  /** 2026-12-07 restart #4: game minutes still to spend out of sight before heading on (outside the window) */
+  away?: number;
   carry?: { res: ResourceId; amt: number; hauled?: boolean; grade?: number; /** v0.40: a hunter brings the skin home too */ hides?: number; /** v0.159: and the bones */ bone?: number; /** v0.92: % P in iron ore */ p?: number };
   /** the square a prospector is searching */
   survey?: number;
@@ -283,6 +286,8 @@ export interface WorldSave {
   win?: [number, number];
   /** seen land and worn ground outside the window: [chunk key, base64 seen bits] */
   far?: [string, string][];
+  /** 2026-12-07 restart #4: spots picked over, by global tile: what was left and when */
+  taken?: [string, number, number][];
   /** v0.90: river ice, cm */
   ice?: number;
   seed: number;
@@ -410,6 +415,8 @@ export class World {
   onDeath: (u: Unit, cause: string) => void = () => {};
   /** someone found a sample (for sounds and notices) */
   onSample: (u: Unit, mineral: string) => void = () => {};
+  /** 2026-12-07 restart #4: a load set down at home (for the sound) */
+  onDeliver: (u: Unit, res: string) => void = () => {};
   /** someone got hurt */
   onInjury: (u: Unit) => void = () => {};
 
@@ -428,6 +435,8 @@ export class World {
   /** seen land outside the window, by 64-tile chunk of global tiles */
   private farSeen = new Map<string, Uint8Array>();
   private campG = { x: 0, y: 0 };
+  /** 2026-12-07 restart #4: gathering spots picked over, by global tile "gx,gy": [left, game time] (kept when the window moves) */
+  private taken = new Map<string, [number, number]>();
   /** true for a world built from the real Earth data */
   get real() { return !!this.origin; }
 
@@ -443,6 +452,13 @@ export class World {
   }
   private usePatch(p: GroundPatch) {
     this.ox = p.ox; this.oy = p.oy;
+    // what was picked over stays picked over, and fallen wood has built back for the time gone by
+    if (this.taken.size) for (const n of p.nodes) {
+      const k = `${n.x + p.ox},${n.y + p.oy}`, tk = this.taken.get(k);
+      if (!tk) continue;
+      const left = Math.min(n.max, tk[0] + (NODE_KIND[n.type].regrow ?? 0) * Math.max(0, this.game.s.t - tk[1]));
+      if (left >= n.max) this.taken.delete(k); else n.amount = left;
+    }
     this.tint = p.tint; this.heightM = p.height;
     return { w: p.w, h: p.h, tiles: p.tiles, shade: p.shade, rock: p.rock, nodes: p.nodes, camp: { x: this.campG.x - p.ox, y: this.campG.y - p.oy }, blocks: (t: number) => t === Tile.Water };
   }
@@ -465,9 +481,12 @@ export class World {
   shift(dx: number, dy: number) {
     if (!this.origin) return;
     const W = this.w, H = this.h;
-    // keep what has been seen, by global chunk
+    // keep what has been seen, by global chunk, and what has been picked over
     this.stashSeen();
+    this.recordTaken();
+    this.leaveWindow(dx, dy);
     const p = groundPatch(earth()!, this.origin, this.ox + dx, this.oy + dy, W, H, this.nextNodeId());
+    this.regrowing = undefined;
     const m = this.usePatch(p);
     this.tiles = m.tiles; this.shade = m.shade; this.rock = m.rock; this.camp = m.camp;
     this.roads = new Uint8Array(W * H); this.wear = new Float32Array(W * H);
@@ -483,6 +502,72 @@ export class World {
     for (const b of this.buildings) { b.x -= dx; b.y -= dy; }
     this.seenVersion++; this.windowVersion++;
   }
+  /** note every gathering spot that is short of what it had, by global tile */
+  private recordTaken() {
+    for (const n of this.nodes) if (SPOT_STOCK[n.type] && n.amount < n.max) this.taken.set(`${n.x + this.ox},${n.y + this.oy}`, [n.amount, this.game.s.t]);
+  }
+  /** People about to fall outside a moving window finish their errand out of sight: whoever is on the way to a
+   *  spot or picking at it takes the load now (after the time it would take to get it) and heads home. */
+  private leaveWindow(dx: number, dy: number) {
+    for (const u of this.units) {
+      const nx = u.x - dx, ny = u.y - dy;
+      if (nx >= 1 && ny >= 1 && nx < this.w - 1 && ny < this.h - 1) continue;
+      const n = u.node != null ? this.nodeById.get(u.node) : undefined;
+      if (!u.carry && n && LOAD_OF[n.type] && this.canHarvest(n)) {
+        const take = Math.min(Math.floor(n.amount), LOAD_OF[n.type]);
+        n.amount -= take;
+        u.carry = { res: NODE_KIND[n.type].gives, amt: take };
+        u.away = Math.hypot(n.x + 0.5 - u.x, n.y + 0.5 - u.y) / FLAT_TILES + Math.max(0, PICK_MIN[n.type] - (u.state === "work" ? u.timer : 0));
+      }
+      u.node = undefined; u.path = []; u.state = "hold"; u.then = "idle"; u.timer = 0;
+    }
+  }
+  /** someone outside the window: walk straight on toward home (with a load) or toward the spot they were sent
+   *  to, until back inside the window or home */
+  private awayStep(u: Unit, dt: number) {
+    if (u.away && u.away > 0) { u.away -= dt; return; }
+    u.away = undefined;
+    const c = this.center(this.buildings[0]);
+    const order = !u.carry && u.orderNode != null ? this.nodeById.get(u.orderNode) : undefined;
+    const tx = order ? order.x + 0.5 : c.x, ty = order ? order.y + 0.85 : c.y + 1.1;
+    if (!u.carry && !order) { u.state = "hold"; return; }
+    const d = Math.hypot(tx - u.x, ty - u.y), step = FLAT_TILES * 0.8 * dt;
+    if (d <= step) {
+      u.x = tx; u.y = ty;
+      if (u.carry) { this.deliver(u); if (u.once) this.setJob(u, null); u.state = "idle"; u.timer = -1; }
+      return;
+    }
+    if (Math.abs(tx - u.x) > 0.01) u.facing = tx > u.x ? 1 : -1;
+    u.x += ((tx - u.x) / d) * step; u.y += ((ty - u.y) / d) * step;
+    if (this.inWindow(u, 2)) {
+      if (u.carry) this.walk(u, tx, ty, "deliver"); else { u.state = "idle"; u.timer = 0; }
+      if (u.carry && u.path.length) u.state = "walk";
+    }
+  }
+  /** 2026-12-07 restart #4: pick up one real load at a spot, then carry it home */
+  private gatherAt(u: Unit, n: ResourceNode, dt: number) {
+    u.timer += dt;
+    if (u.timer < (PICK_MIN[n.type] ?? 6)) return;
+    const take = Math.min(Math.floor(n.amount), LOAD_OF[n.type] ?? 1), res = NODE_KIND[n.type].gives;
+    n.amount -= take;
+    if (NODE_KIND[n.type].regrow) this.regrowing?.add(n);
+    if (n.amount < n.max) this.taken.set(`${n.x + this.ox},${n.y + this.oy}`, [n.amount, this.game.s.t]);
+    u.carry = { res, amt: take };
+    u.node = undefined;
+    const c = this.center(this.buildings[0]);
+    this.walk(u, c.x + (this.game.random() - 0.5) * 1.6, c.y + 1.1 + this.game.random() * 0.3, "deliver");
+  }
+  /** 2026-12-07 restart #4: how fast someone walks from tile a toward point b, in tiles a game minute: Tobler's
+   *  hiking function on the real slope, slowed by woods, rough ground, sand and snow */
+  private realPace(x: number, y: number, tx: number, ty: number) {
+    const W = this.w, i = Math.floor(y) * W + Math.floor(x), j = Math.floor(ty) * W + Math.floor(tx), H = this.heightM!;
+    const run = Math.max(0.5, Math.hypot(tx - x, ty - y)) * 10;
+    const slope = i >= 0 && j >= 0 && i < H.length && j < H.length ? (H[j] - H[i]) / run : 0;
+    const snow = this.tint?.[i] === 4 || (this.env?.season === 3 && this.env.meanC < 0); // snow cover: the snowy ground, or a freezing winter
+    // past about 45% people scramble, zigzag or go round: never slower than a slow climb
+    return (FLAT_TILES * Math.max(0.15, tobler(slope) / tobler(0))) / groundDrag(this.tiles[i] ?? 2, snow);
+  }
+  inWindow(u: { x: number; y: number }, m = 0) { return u.x >= m && u.y >= m && u.x < this.w - m && u.y < this.h - m; }
   private nextNodeId() { let m = 0; for (const n of this.nodes) if (n.id > m) m = n.id; return m + 1; }
   private stashSeen() {
     const C = 64, W = this.w;
@@ -519,6 +604,7 @@ export class World {
   constructor(public game: Game, public surface: Surface = "earth", seed = Math.floor(Math.random() * 1e9), save?: WorldSave) {
     this.seed = save?.seed ?? seed;
     const size = save ? (save.size ? { w: save.size[0], h: save.size[1] } : OLD_MAP_SIZE[surface]) : MAP_SIZE[surface];
+    for (const [k, a, t] of save?.taken ?? []) this.taken.set(k, [a, t]);
     const map = surface === "earth" && EMPTY && earth() ? this.realMap(save) : generateMap(this.seed, surface, size);
     this.w = map.w; this.h = map.h;
     this.tiles = map.tiles;
@@ -539,7 +625,7 @@ export class World {
     else if (save) { this.seen.fill(1); this.seenCount = this.seen.length; }
     else this.reveal(this.camp.x + 1, this.camp.y + 1, this.origin ? 45 : 7);
     if (save) {
-      save.amounts.forEach((a, i) => { if (this.nodes[i]) this.nodes[i].amount = a; });
+      if (!this.origin) save.amounts.forEach((a, i) => { if (this.nodes[i]) this.nodes[i].amount = a; }); // the real Earth's spots come back from "taken"
       this.buildings = save.buildings;
       this.nextId = save.nextId;
       for (const [uid, a] of save.piles ?? []) this.piles.set(uid, { ...a });
@@ -571,6 +657,7 @@ export class World {
       seen: this.origin ? undefined : this.seenCount >= this.seen.length ? undefined : this.packSeen(),
       win: this.origin ? [this.ox, this.oy] : undefined,
       far: this.origin ? this.packFar() : undefined,
+      taken: this.origin ? (this.recordTaken(), [...this.taken].map(([k, [a, t]]) => [k, Math.round(a * 10) / 10, Math.round(t)] as [string, number, number])) : undefined,
       size: [this.w, this.h],
       ice: this.riverIce > 0.05 ? Math.round(this.riverIce * 10) / 10 : undefined,
     };
@@ -714,7 +801,7 @@ export class World {
   get waterCarry() { const g = this.game; return g.has("pottery") ? "jar" : g.has("water_skins") ? "skin" : "none"; }
   /** v0.124: share of the working day spent walking to water and back (none once wells serve everyone) */
   get waterTime() {
-    if (this.surface !== "earth" || !this.env) return 0;
+    if (this.surface !== "earth" || !this.env || EMPTY) return 0; // restart: no thirst or water fetching yet
     if (this.game.has("wells") || (this.workers.length && this.wellCapacity >= this.workers.length)) return 0; // a well dug in camp
     return waterWalk(this.distToWater(this.camp.x + 1, this.camp.y + 1), WALK_SPEED, drinkL(this.env.meanC ?? 15), CARRY[this.waterCarry]);
   }
@@ -1378,6 +1465,7 @@ export class World {
       const cause = this.needs(u, dt, i < beds, air);
       if (cause) { dying.push([u, cause]); continue; }
       this.sleepCycle(u, night);
+      if (this.origin && !this.inWindow(u)) { this.awayStep(u, dt); continue; }
       this.step(u, dt, eff * this.paceOf(u), outdoors);
       this.sight(u);
       if (wildW && u.state === "work" && Math.hypot(u.x - this.camp.x, u.y - this.camp.y) > WILD_TILES) this.wild.set(u.id, (this.wild.get(u.id) ?? 0) + (dt / 60) * wildW);
@@ -1434,7 +1522,7 @@ export class World {
       if (g.s.r.oxygen <= 0) { hurt += (100 / 120) * dt; cause = "lack of air"; u.ailing = "breathless"; }
       if (g.s.r.water <= 0) { hurt += (100 / (2 * DAY)) * dt; cause ||= "thirst"; u.ailing ??= "thirsty"; }
     }
-    if (!g.hasFood) { hurt += (100 / (N.starveDays * DAY)) * dt; cause ||= "hunger"; u.ailing ??= "hungry"; }
+    if (!g.hasFood && !EMPTY) { hurt += (100 / (N.starveDays * DAY)) * dt; cause ||= "hunger"; u.ailing ??= "hungry"; } // restart: no hunger until food comes back
     // months without fresh food: scurvy (gums bleed, old wounds open; fatal after a few months more)
     else if (g.scurvy && this.surface === "earth" && !CLASSIC) { hurt += (100 / (90 * DAY)) * dt; cause ||= "scurvy"; u.ailing ??= "scurvy"; }
     if (u.injured && u.injured > 0) { u.injured -= dt * (this.xrayed ? XRAY_HEAL : 1); u.ailing ??= "injured"; if (u.injured <= 0) u.injured = undefined; }
@@ -3253,6 +3341,7 @@ export class World {
   /** for the pathfinder: time to cross a tile, relative to open dry ground */
   roadCost = (i: number) => {
     const r = this.roads[i];
+    if (this.origin && !r) return groundDrag(this.tiles[i], this.tint?.[i] === 4) * (this.mud < 0.05 ? 1 : 1 / (1 - 0.45 * this.mud));
     if (!r && this.mud < 0.05) return 1;
     return 1 / (ROADS[r].speed * (1 - 0.45 * this.mud * ROADS[r].mud));
   };
@@ -3616,6 +3705,7 @@ export class World {
   private move(u: Unit, dt: number) {
     const base = WALK_SPEED * dt * (this.surface === "moon" ? 0.8 * (u.job === "moonhauler" && this.roving ? ROVER_SPEED : 1) : this.cartSpeed(u));
     let left = u.vehicle ? WALK_SPEED * dt * (this.vehicleSpeed(u) / WALK_MS) : base * this.groundSpeed(Math.floor(u.x), Math.floor(u.y));
+    if (this.origin && !u.vehicle && u.path.length) left = this.realPace(u.x, u.y, u.path[0][0], u.path[0][1]) * dt * this.groundSpeed(Math.floor(u.x), Math.floor(u.y)) * (u.carry ? 0.9 : 1);
     while (left > 0 && u.path.length) {
       const [tx, ty] = u.path[0];
       const dx = tx - u.x, dy = ty - u.y, d = Math.hypot(dx, dy);
@@ -3642,7 +3732,7 @@ export class World {
     const got = this.game.add(u.carry.res, u.carry.amt, !!u.carry.hauled, u.carry.grade);
     // oil comes up with gas dissolved in it: saved once there are separators and pipelines, flared before
     if (u.carry.res === "oil" && !u.carry.hauled) { const gas = got * GAS_OIL_RATIO; if (this.game.has("natural_gas")) this.track("gas", this.game.add("gas", gas)); else this.flared += gas; }
-    if (!u.carry.hauled) { this.track(u.carry.res, got); this.game.gainXP(got * 0.2); }
+    if (!u.carry.hauled) { this.track(u.carry.res, got); this.game.gainXP(got * 0.2); this.onDeliver(u, u.carry.res); }
     if (u.carry.hides) this.track("hides", this.game.add("hides", u.carry.hides));
     if (u.carry.bone) this.track("bone", this.game.add("bone", u.carry.bone));
     // v0.264: in summer woodcutters lop leafy branches too, dried in bundles for the herd's winter
@@ -3803,6 +3893,7 @@ export class World {
       case "work": { // field worker at a node
         const n = u.node ? this.nodeById.get(u.node) : undefined;
         if (!job || !n || !this.canHarvest(n)) { u.state = "idle"; u.node = undefined; return; }
+        if (this.origin && EMPTY) { this.gatherAt(u, n, dt * tired * Math.max(0.5, outdoors)); return; }
         u.timer += dt * eff * outdoors * tired * (n.type === "tree" && this.surface === "earth" ? this.chopOf(n) : n.type === "oil" ? this.oilFlow(n) * rigSpeed(this.rigHas, this.rigPowered) : 1);
         if (u.timer >= WORK_TIME) {
           this.accident(u, job, WORK_TIME / Math.max(0.2, eff * outdoors * tired));

@@ -12,9 +12,9 @@ import { Colony } from "../src/world/colony";
 import { rng } from "../src/world/map";
 
 describe("restart: content removed", () => {
-  it("has no techs, jobs, quests, missions or parts, and only the starting spot", () => {
+  it("has no techs, quests, missions or parts; only gathering and the starting spot", () => {
     expect(TECHS.length).toBe(0);
-    expect(JOBS.length).toBe(0);
+    expect(JOBS.map((j) => j.id)).toEqual(["gatherer"]); // restart #4: gathering sticks and stones is back
     expect(QUESTS.length).toBe(0);
     expect(MISSIONS.length).toBe(0);
     expect(PARTS.length).toBe(0);
