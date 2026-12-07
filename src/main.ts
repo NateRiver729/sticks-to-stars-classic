@@ -1,4 +1,4 @@
-import { CLASSIC } from "./core/mode";
+import { CLASSIC, EMPTY } from "./core/mode";
 import { isBrowserChord, blocksContextMenu } from "./core/webguard";
 import { DISEASE } from "./science/disease";
 import { herdOf } from "./data/fauna";
@@ -1149,8 +1149,9 @@ function boot() {
   screens.show("main");
   renderBookmarks();
   fitTop();
-  document.body.classList.toggle("classic", CLASSIC);
-  if (CLASSIC) document.title = "Sticks to Stars Classic";
+  document.body.classList.toggle("classic", false);
+  document.body.classList.toggle("empty", EMPTY);
+  document.title = "Sticks to Stars";
 }
 installRipples();
 boot();

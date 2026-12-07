@@ -1,4 +1,4 @@
-import { CLASSIC } from "../core/mode";
+import { CLASSIC, EMPTY } from "../core/mode";
 // The economy: stockpile, levels, techs, time and Earth's health.
 // Production happens in the world (people walking and working); this file has no DOM.
 import { hideRot } from "../science/hides";
@@ -184,7 +184,7 @@ export interface Inquiry { id: number; cause: string; what: string; t: number; c
 
 export function freshState(): GameState {
   const r = Object.fromEntries(RESOURCES.map((x) => [x.id, 0])) as Record<ResourceId, number>;
-  r.food = 30;
+  if (!EMPTY) r.food = 30;
   return { r, builds: { camp: 1 }, techs: {}, xp: 0, level: 1, year: 0, health: 100, t: 0, log: [], won: false, seen: {}, missions: [], flown: {}, nextMission: 1, loc: DEFAULT_LOCATION, dead: 0, deaths: [], over: null, samples: {}, known: {}, classic: CLASSIC || undefined, study: 0, grade: {}, vitC: VITC_DAYS, diet: { food: 1 } };
 }
 
@@ -222,7 +222,7 @@ export class Game {
 
   constructor(state?: GameState, public random: () => number = Math.random) {
     this.s = state ?? freshState();
-    if (!this.s.log.length) this.log("One person, alone on Earth with nothing. Click a branch, rock, tuft of grass or berry bush and they will go and gather it.", "hi");
+    if (!this.s.log.length) this.log(EMPTY ? "One person, alone on Earth with nothing. There is nothing to do yet: the game is being rebuilt one piece at a time." : "One person, alone on Earth with nothing. Click a branch, rock, tuft of grass or berry bush and they will go and gather it.", "hi");
   }
 
   has = (id?: string) => !id || id in this.s.techs;

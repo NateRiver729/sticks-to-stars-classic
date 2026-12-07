@@ -1,4 +1,4 @@
-import { CLASSIC } from "../core/mode";
+import { CLASSIC, EMPTY } from "../core/mode";
 // The interface over the surface views, built on dockable panels:
 //   Colony (stock, people, build), Selection, Tracker, Build queue, Chronicle, Notifications, Encyclopedia,
 // plus the hotbar, minimap and hover info. rebuild() redraws lists when unlocks change; refresh() updates
@@ -237,7 +237,7 @@ export class Hud {
     this.planner.show((this.plannerP.tab as PlannerTab) || "plan");
     try {
       const saved = JSON.parse(localStorage.getItem("sts-hud") ?? "{}");
-      this.pins = saved.pins ?? [{ kind: "res", id: "food" }, { kind: "res", id: "knowledge" }];
+      this.pins = saved.pins ?? (EMPTY ? [] : [{ kind: "res", id: "food" }, { kind: "res", id: "knowledge" }]);
       this.favorites = saved.favorites ?? [];
     } catch { this.pins = []; }
 
@@ -428,7 +428,8 @@ export class Hud {
     const warn: string[] = [];
     const fullNow = (Object.entries(g.full) as [ResourceId, number][]).filter(([, t]) => s.t - t < 8).map(([k]) => lower(k));
     if (fullNow.length) warn.push(`Storage full: ${fullNow.join(", ")}. Build a stockpile or storehouse.`);
-    if (!g.hasFood) warn.push("Out of food: people are starving and will die in a few days. Send someone to pick berries, herd cattle or farm.");
+    if (EMPTY) { /* 2026-12-07 restart: no food yet, so nothing to warn about */ }
+    else if (!g.hasFood) warn.push("Out of food: people are starving and will die in a few days. Send someone to pick berries, herd cattle or farm.");
     else {
       // earth rates already count eating; rot comes on top
       const net = g.foodNet(this.c.earth.rates);
@@ -736,13 +737,14 @@ export class Hud {
     if (!el) return;
     const n = nextGoal(this.g, (m) => this.c.blocker(m), lower);
     const html = n ? `<span class="ng-k">Next ${n.step}/${n.of}</span><b>${esc(n.title)}</b><small>${esc(n.sub)}</small><i class="gbar"><i style="width:${(n.pct * 100).toFixed(0)}%"></i></i>` : `<b>The Mars colony ship has flown.</b>`;
+    el.hidden = EMPTY; // 2026-12-07 restart: no main line yet
     if (el.dataset.k !== html) { el.dataset.k = html; el.innerHTML = html; el.dataset.go = n ? `${n.kind}:${n.id}` : ""; }
   }
   private renderGoals() {
     if (!this.goalsP.st.open || this.goalsP.st.collapsed) return;
     const w = this.w, g = this.g, s = g.s, goals: { icon: string; text: string; sub?: string; act?: string; pct?: number }[] = [];
     const idle = w.workers.filter((u) => !u.job).length;
-    if (g.foodDays < 5 && !w.workers.some((u) => u.job === "forager" || u.job === "farmer" || u.job === "herder")) goals.push({ icon: "🍓", text: "Get some food coming in", sub: `Click a ${floraOf(s.loc).name.toLowerCase()} to send someone`, act: "node:berry" });
+    if (!EMPTY && g.foodDays < 5 && !w.workers.some((u) => u.job === "forager" || u.job === "farmer" || u.job === "herder")) goals.push({ icon: "🍓", text: "Get some food coming in", sub: `Click a ${floraOf(s.loc).name.toLowerCase()} to send someone`, act: "node:berry" });
     // v0.44: the lean season coming, while people still live off the wild
     const e = w.env;
     if (e && w.surface === "earth" && !g.has("farming") && e.season === 2 && (e.seasonProgress ?? 0) > 0.5 && g.foodDays < 20 && w.seasonYield("berry") !== 1)
@@ -785,7 +787,8 @@ export class Hud {
       chain(s.r.food > g.population * FOOD_PER_PERSON * DAY * 8 && s.r.drymeat < g.population * 20, "smokerack", "smoker", "🥩", "put the surplus by", "Fresh food rots in days; dried meat keeps a year");
     }
     // v0.326: one person and a food goal already says "click a bush": don't say it twice
-    if (idle && !(g.population <= 1 && goals.some((x) => x.act === "node:berry"))) goals.push({ icon: "🙋", text: `${idle} ${idle === 1 ? "person has" : "people have"} nothing to do`, sub: "Click to find them, then pick a job on the card beside them", act: "idle:" });
+    if (EMPTY) goals.push({ icon: "🌍", text: "Nothing to do yet", sub: "Look around the world. Each piece of the game comes back one step at a time." });
+    else if (idle && !(g.population <= 1 && goals.some((x) => x.act === "node:berry"))) goals.push({ icon: "🙋", text: `${idle} ${idle === 1 ? "person has" : "people have"} nothing to do`, sub: "Click to find them, then pick a job on the card beside them", act: "idle:" });
     if (g.population >= g.housing) { const bed = BUILDINGS.filter((b) => b.housing && b.surface === w.surface && g.has(b.requires) && b.max !== 0).sort((a, b) => (b.housing ?? 0) - (a.housing ?? 0))[0]; if (bed) goals.push({ icon: "🛏", text: `Build a ${bed.name.toLowerCase()} so the next person has a bed`, sub: `Sleeps ${bed.housing}`, act: `build:${bed.id}` }); }
     const tight = (Object.keys(s.r) as ResourceId[]).filter((k) => Number.isFinite(g.cap(k)) && s.r[k] >= g.cap(k) * 0.9);
     if (tight.length) { const st = BUILDINGS.filter((b) => b.store && b.surface === w.surface && b.max !== 0 && g.has(b.requires)).sort((a, b) => (b.store ?? 0) - (a.store ?? 0))[0]; if (st) goals.push({ icon: "📦", text: `Storage is nearly full (${tight.map((k) => lower(k)).slice(0, 3).join(", ")})`, sub: `A ${st.name.toLowerCase()} holds ${st.store} more of each`, act: `build:${st.id}` }); }

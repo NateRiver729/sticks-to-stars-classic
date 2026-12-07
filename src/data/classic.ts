@@ -1,6 +1,6 @@
 // v0.329: the Classic content set (see core/mode.ts). Each function takes the full data list and,
 // in Classic mode, returns only what the first version had, rewired to the original prerequisites.
-import { CLASSIC } from "../core/mode";
+import { CLASSIC, EMPTY } from "../core/mode";
 import type { Building, Job, MissionDef, Tech } from "./types";
 import type { Part } from "./parts";
 
@@ -17,7 +17,7 @@ export const CLASSIC_TECHS: Record<string, string[]> = {
 /** the resources of v0.01 (food stands for everything edible) */
 export const CLASSIC_RES = new Set(["sticks", "stones", "fiber", "food", "knowledge", "wood", "clay", "bricks", "ore", "metal", "coal", "steel", "oil", "fuel", "plastic", "chips", "parts"]);
 /** map nodes that exist in Classic */
-export const CLASSIC_NODES = new Set(["deadwood", "rock", "grass", "berry", "tree", "clay", "ore", "coal", "oil"]);
+export const CLASSIC_NODES = new Set(EMPTY ? [] : ["deadwood", "rock", "grass", "berry", "tree", "clay", "ore", "coal", "oil"]);
 
 const SWAP: Record<string, string> = { copperore: "ore", copper: "metal", phenolic: "plastic", cement: "bricks", oxygen: "fuel", water: "food" };
 function amounts<T extends Record<string, number | undefined>>(a: T): T {
@@ -28,6 +28,7 @@ function amounts<T extends Record<string, number | undefined>>(a: T): T {
 
 export function classicTechs(list: Tech[]): Tech[] {
   if (!CLASSIC) return list;
+  if (EMPTY) return [];
   return list.filter((t) => t.id in CLASSIC_TECHS).map((t) => ({
     ...t, requires: CLASSIC_TECHS[t.id], cost: t.id === "life_support" ? { knowledge: 15000, parts: 20 } : amounts(t.cost), jobBoost: undefined,
   }));
@@ -48,6 +49,7 @@ const JOB_EDIT: Record<string, Partial<Job>> = {
 };
 export function classicJobs(list: Job[]): Job[] {
   if (!CLASSIC) return list;
+  if (EMPTY) return [];
   return list.filter((j) => j.surface === "earth" && j.id in JOB_EDIT).map((j) => {
     const e = { ...j, ...JOB_EDIT[j.id] };
     if (e.inputs) e.inputs = amounts(e.inputs);
@@ -60,11 +62,14 @@ export function classicJobs(list: Job[]): Job[] {
 const CLASSIC_BUILDINGS = new Set(["camp", "stockpile", "leanto", "campfire", "hut", "farm", "granary", "kiln", "house", "library", "furnace", "warehouse", "steelmill", "apartment", "refinery", "chipfab", "lab", "launchpad"]);
 export function classicBuildings(list: Building[]): Building[] {
   if (!CLASSIC) return list;
+  // the restart keeps only the camp: the spot on the map the first person starts from (not buildable, holds nothing)
+  if (EMPTY) return list.filter((b) => b.id === "camp").map((b) => ({ ...b, name: "Starting spot", description: "Where the first person starts. Nothing is here yet.", cost: {} }));
   return list.filter((b) => CLASSIC_BUILDINGS.has(b.id)).map((b) => ({ ...b, cost: amounts(b.cost) }));
 }
 
 export function classicMissions(list: MissionDef[]): MissionDef[] {
   if (!CLASSIC) return list;
+  if (EMPTY) return [];
   const keep: Record<string, Partial<MissionDef>> = {
     sounding: {},
     mars_probe: { requires: "rocketry" },
@@ -76,5 +81,6 @@ export function classicMissions(list: MissionDef[]): MissionDef[] {
 const DROP_PARTS = new Set(["cryo_tank", "cryo_engine", "ion_engine"]);
 export function classicParts(list: Part[]): Part[] {
   if (!CLASSIC) return list;
+  if (EMPTY) return [];
   return list.filter((p) => !DROP_PARTS.has(p.id)).map((p) => ({ ...p, requires: p.id === "habitat" ? "life_support" : "rocketry", cost: amounts(p.cost) }));
 }

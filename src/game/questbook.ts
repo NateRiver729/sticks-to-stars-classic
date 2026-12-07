@@ -1,4 +1,4 @@
-import { CLASSIC } from "../core/mode";
+import { CLASSIC, EMPTY } from "../core/mode";
 import { CLASSIC_RES } from "../data/classic";
 // The quest book: every step from one person with nothing to a working space program, generated from
 // the game's own contents so it grows with every update. Each resource, building, technology, job,
@@ -239,7 +239,7 @@ for (const d of QUESTS_RAW) {
 }
 for (const d of QUESTS_RAW) if (d.id.startsWith("prep:")) { const t = QUESTS_RAW.find((x) => x.id === `tech:${d.id.slice(5)}`); if (t?.task) { d.task = d.title; d.title = `Gather for ${t.title}`; } }
 
-export const QUESTS: QuestDef[] = noMastery(QUESTS_RAW);
+export const QUESTS: QuestDef[] = EMPTY ? [] : noMastery(QUESTS_RAW);
 export const QUEST = Object.fromEntries(QUESTS.map((x) => [x.id, x])) as Record<string, QuestDef>;
 export const QUEST_GROUPS = [...new Set(QUESTS.map((x) => x.group))];
 /** the quests each quest opens */

@@ -431,6 +431,7 @@ export const PAGES: QuestPage[] = (() => {
   const out: QuestPage[] = [];
   const by: Record<string, string[]> = {};
   for (const q of QUESTS) (by[PAGE_OF[q.id]] ??= []).push(q.id);
+  if (!QUESTS.length) return out; // 2026-12-07 restart: no quests yet, so no pages
   out.push(makePage("first", "First steps", "One person with nothing, to a working camp", 0, by.first, Object.fromEntries(FIRST_STEPS.map((f) => [f.id, { x: f.at[0], y: f.at[1] }]))));
   ERAS.forEach((e, i) => {
     const chs = ERA_CHAPTERS[i] ?? [];
@@ -456,6 +457,8 @@ export const PAGES: QuestPage[] = (() => {
   });
   return out;
 })();
+/** 2026-12-07 restart: what the book shows while it has no quests */
+const EMPTY_PAGE = { id: "empty", title: "No quests yet", sub: "Quests come back one chapter at a time", era: 0, quests: [], at: {}, labels: [], edges: [], cols: 1, rows: 1 } as unknown as QuestPage;
 export const PAGE: Record<string, QuestPage> = Object.fromEntries(PAGES.map((p) => [p.id, p]));
 
 // ---- why each quest matters, worked out from what uses what ----
@@ -563,5 +566,5 @@ export function howOf(id: string): string {
 
 /** The page to open the book on: the first page with quests open and not done. */
 export function currentPage(done: (id: string) => boolean, open: (q: QuestDef) => boolean): QuestPage {
-  return PAGES.find((p) => p.quests.some((id) => !done(id) && open(QUEST[id]))) ?? PAGES[0];
+  return PAGES.find((p) => p.quests.some((id) => !done(id) && open(QUEST[id]))) ?? PAGES[0] ?? EMPTY_PAGE;
 }
