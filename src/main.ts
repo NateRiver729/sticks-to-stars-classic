@@ -1,4 +1,5 @@
 import { CLASSIC, EMPTY } from "./core/mode";
+import { loadEarth } from "./world/earth";
 import { isBrowserChord, blocksContextMenu } from "./core/webguard";
 import { DISEASE } from "./science/disease";
 import { herdOf } from "./data/fauna";
@@ -1154,10 +1155,16 @@ function boot() {
   document.title = "Sticks to Stars";
 }
 installRipples();
-boot();
+// 2026-12-07 restart: the real Earth's data loads first (about 120 MB, a second or two from disk)
+{
+  const veil = document.createElement("div");
+  veil.className = "earth-loading"; veil.textContent = "Loading the Earth…";
+  document.body.appendChild(veil);
+  void loadEarth().catch((e) => { console.error("world data", e); }).then(() => { veil.remove(); boot(); });
+}
 let fitQueued = false;
-new ResizeObserver(() => { if (fitQueued) return; fitQueued = true; requestAnimationFrame(() => { fitQueued = false; fitTop(); hud.panels.apply(); }); }).observe(document.querySelector(".topbar")!);
-addEventListener("resize", () => { fitTop(); renderer.resize(); solar.resize(); missions.resize(); hud.panels.apply(); });
+new ResizeObserver(() => { if (fitQueued) return; fitQueued = true; requestAnimationFrame(() => { fitQueued = false; fitTop(); hud?.panels.apply(); }); }).observe(document.querySelector(".topbar")!);
+addEventListener("resize", () => { if (!renderer) return; fitTop(); renderer.resize(); solar.resize(); missions.resize(); hud.panels.apply(); });
 addEventListener("pointerdown", unlockAudio);
 (window as unknown as { __game: () => unknown }).__game = () => ({ techIds: () => TECHS.map((t) => t.id), game, colony, renderer, hud, solar, setView, setSpeed, history, saves, screens, env: () => env, setCal: (t: number) => { game.s.t = t; colony.refreshEnv(); } });
 
@@ -1248,6 +1255,7 @@ function jobPick() {
 
 function frame(now: number) {
   requestAnimationFrame(frame);
+  if (!game) { last = now; return; } // the Earth is still loading
   const fStart = performance.now();
   const cap = settings.frameCap;
   frameAcc += now - last;

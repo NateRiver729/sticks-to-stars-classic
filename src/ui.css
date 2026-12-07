@@ -1049,3 +1049,14 @@ body.classic .brand h1::after { content: "CLASSIC"; margin-left: 8px; font-size:
 
 /* 2026-12-07 restart: no eras, levels, industry or supplies yet, so their top-bar readouts wait */
 body.empty .stat:has(#band), body.empty .stat:has(#lvl), body.empty .stat:has(#healthk), body.empty .stat.outlook { display: none; }
+/* 2026-12-07 restart: while the real Earth's data loads */
+.earth-loading { position: fixed; inset: 0; display: grid; place-items: center; background: #0b0e16; color: #e8a33c; font: 600 18px var(--mono, monospace); letter-spacing: .12em; z-index: 9999; }
+
+/* restart #3: the globe picker */
+.globe-wrap { display: grid; grid-template-columns: minmax(280px, 1.3fr) minmax(240px, 1fr); gap: 16px; align-items: center; margin: 8px 0 16px; }
+.globe-cv { width: 100%; aspect-ratio: 1; cursor: grab; touch-action: none; display: block; }
+.globe-cv:active { cursor: grabbing; }
+.globe-info .globe-card { cursor: default; }
+.globe-info .globe-card button.primary { margin-top: 10px; }
+.quick-h { margin: 6px 0 8px; font-size: 14px; opacity: .8; }
+@media (max-width: 760px) { .globe-wrap { grid-template-columns: 1fr; } }

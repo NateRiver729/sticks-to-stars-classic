@@ -32,7 +32,9 @@ import { drawBuilding, drawCart, drawCritter, drawGuy, drawLampPost, drawRod, dr
 import { lampFor } from "../data/lighting";
 import { ROADS } from "../data/roads";
 import { faunaOf, floraOf, herdOf, hutOf, nutsOf, treesOf } from "../data/fauna";
-import { CHUNK, CPX, TerrainChunks } from "./terrain";
+import { CHUNK, CPX, TerrainChunks, tinted } from "./terrain";
+import { earth } from "../world/earth";
+import { tileToLatLon } from "../world/ground";
 import { dpr, motionOK, settings } from "../core/settings";
 import { STRUCTURE } from "../data/construction";
 
@@ -54,7 +56,12 @@ const PALETTE: Record<"earth" | "moon", Record<number, RGB>> = {
   moon: { [Tile.Water]: [52, 54, 62], [Tile.Sand]: [96, 96, 102], [Tile.Grass]: [146, 146, 152], [Tile.Forest]: [178, 178, 184], [Tile.Hill]: [124, 122, 126] },
 };
 /** terrain is pre-painted at this many pixels per tile, then scaled up */
-const TP = 8;
+const TP_SMALL = 8;
+/** 2026-12-07 restart: below this zoom the real Earth is drawn as a map (see drawFar); the far limit shows ~800 km */
+const FAR_Z = 0.42, MIN_Z_REAL = 0.0018;
+const TILE_M_R = 10;
+/** pre-painted terrain pixels per tile: big real-Earth windows get fewer so the picture stays a sane size */
+const tpOf = (w: { w: number }) => (w.w > 400 ? 2 : TP_SMALL);
 
 /** v0.331: one mark per reason a building has stopped: ↑ output full, ⚡ no power, ° too cold a furnace, ~ season, ? inputs */
 const STALL_GLYPH: Record<string, string> = { full: "↑", inputs: "?", power: "⚡", heat: "°", season: "~", flooded: "≈", exhausted: "×", noherd: "∅", tubes: "!" };
@@ -123,7 +130,7 @@ export class Renderer {
   /** Zoom toward a screen point, eased. */
   zoomAt(sx: number, sy: number, factor: number) {
     const base = this.zoomGoal || this.cam.zoom;
-    this.zoomGoal = Math.max(0.6, Math.min(3, base * factor));
+    this.zoomGoal = Math.max(this.world.real ? MIN_Z_REAL : 0.6, Math.min(3, base * factor));
     this.zoomAnchor = { x: sx, y: sy };
     if (!motionOK()) this.stepZoom(1);
   }
@@ -218,14 +225,14 @@ export class Renderer {
   }
 
   private paintTerrain(w: World) {
-    const W = w.w, H = w.h, pal = PALETTE[w.surface];
+    const W = w.w, H = w.h, pal = PALETTE[w.surface], TP = tpOf(w);
     // 1px per tile, then scaled up smoothly so biomes blend
     const soft = document.createElement("canvas");
     soft.width = W; soft.height = H;
     const sc = soft.getContext("2d")!;
     const img = sc.createImageData(W, H);
     for (let i = 0; i < W * H; i++) {
-      const [r, g, b] = pal[w.tiles[i]];
+      const [r, g, b] = w.tint ? tinted(pal[w.tiles[i]] as [number, number, number], w.tiles[i], w.tint[i]) : pal[w.tiles[i]];
       const k = 0.9 + w.shade[i] * 0.18;
       img.data[i * 4] = r * k; img.data[i * 4 + 1] = g * k; img.data[i * 4 + 2] = b * k; img.data[i * 4 + 3] = 255;
     }
@@ -236,6 +243,7 @@ export class Renderer {
     const c = cv.getContext("2d")!;
     c.imageSmoothingEnabled = true; c.imageSmoothingQuality = "high";
     c.drawImage(soft, 0, 0, W, H, 0, 0, W * TP, H * TP);
+    if (TP < 4) return cv; // the big real-Earth window: the detailed chunks carry the grain
     const rand = mulberry(w.seed);
     const k = TP / T;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -397,7 +405,7 @@ export class Renderer {
   private geologyFor(w: World) {
     let cv = this.geos.get(w);
     if (cv) return cv;
-    const W = w.w, H = w.h;
+    const W = w.w, H = w.h, TP = tpOf(w);
     const small = document.createElement("canvas"); small.width = W; small.height = H;
     const sc = small.getContext("2d")!, img = sc.createImageData(W, H);
     const rgb = ROCKS.map((r) => [1, 3, 5].map((i) => parseInt(r.color.slice(i, i + 2), 16)));
@@ -413,7 +421,7 @@ export class Renderer {
   private snowFor(w: World) {
     let cv = this.snows.get(w);
     if (cv) return cv;
-    const S = 1, W = w.w, H = w.h;
+    const S = 1, W = w.w, H = w.h, TP = tpOf(w);
     cv = document.createElement("canvas"); cv.width = W * S; cv.height = H * S;
     const c = cv.getContext("2d")!;
     const img = c.createImageData(W * S, H * S), rand = mulberry(w.seed ^ 0x5eed);
@@ -507,14 +515,31 @@ export class Renderer {
   }
 
   clampCamera() {
-    this.cam.zoom = Math.max(0.6, Math.min(3, this.cam.zoom));
+    this.cam.zoom = Math.max(this.world.real ? MIN_Z_REAL : 0.6, Math.min(3, this.cam.zoom));
+    if (this.world.real) return; // no edge: the window follows the camera
     this.cam.x = Math.max(0, Math.min(this.world.w * T, this.cam.x));
     this.cam.y = Math.max(0, Math.min(this.world.h * T, this.cam.y));
+  }
+
+  /** 2026-12-07 restart: keep the real-Earth window round the view, and forget what was painted when it moves */
+  private seenWindow = new Map<World, number>();
+  private followWindow(w: World) {
+    // far out the overview map does the work; the detailed window catches up once you zoom back in
+    const sh = this.cam.zoom >= 0.12 ? w.follow(this.cam.x / T, this.cam.y / T) : null;
+    if (sh) {
+      this.cam.x -= sh.dx * T; this.cam.y -= sh.dy * T;
+      if (this.glide) { this.glide.x -= sh.dx * T; this.glide.y -= sh.dy * T; }
+    }
+    if (this.seenWindow.get(w) !== w.windowVersion) {
+      if (this.seenWindow.has(w)) { this.terrains.delete(w); this.chunks.delete(w); this.softs.delete(w); this.snows.delete(w); this.geos.delete(w); this.terrain = this.terrainFor(w); }
+      this.seenWindow.set(w, w.windowVersion);
+    }
   }
 
   draw(time: number) {
     this.rectCache = undefined;
     this.look = undefined;
+    this.followWindow(this.world);
     const c = this.ctx, w = this.world, g = w.game, cam = this.cam;
     const t = time / 1000;
     const dpr = this.canvas.width / Math.max(1, this.rect().width) || 1;
@@ -529,11 +554,14 @@ export class Renderer {
     c.setTransform(z, 0, 0, z, W / 2 - cam.x * z + sx, H / 2 - cam.y * z + sy);
     c.imageSmoothingEnabled = true;
 
+    // 2026-12-07 restart: zoomed out over the real Earth, a calmer map view (see drawFar)
+    if (w.real && cam.zoom < FAR_Z) { this.drawFar(c, w, W, H, z); return; }
+
     // visible area in tiles
     const MW = w.w;
     const x0 = Math.max(0, Math.floor((cam.x - W / 2 / z) / T) - 2), x1 = Math.min(w.w, Math.ceil((cam.x + W / 2 / z) / T) + 2);
     const y0 = Math.max(0, Math.floor((cam.y - H / 2 / z) / T) - 2), y1 = Math.min(w.h, Math.ceil((cam.y + H / 2 / z) / T) + 3);
-    c.drawImage(this.terrain, x0 * TP, y0 * TP, (x1 - x0) * TP, (y1 - y0) * TP, x0 * T, y0 * T, (x1 - x0) * T, (y1 - y0) * T);
+    { const TP = tpOf(w); c.drawImage(this.terrain, x0 * TP, y0 * TP, (x1 - x0) * TP, (y1 - y0) * TP, x0 * T, y0 * T, (x1 - x0) * T, (y1 - y0) * T); }
     if (settings.detailedGround !== false) this.drawChunks(c, w, x0, y0, x1, y1);
 
     // water: glints that drift with the wind, foam lapping at the shore, and now and then a fish
@@ -612,6 +640,7 @@ export class Renderer {
       const snow = this.snowCover();
       if (snow > 0.01) {
         c.globalAlpha = snow * 0.85;
+        const TP = tpOf(w);
         c.drawImage(this.snowFor(w), x0 * TP, y0 * TP, (x1 - x0) * TP, (y1 - y0) * TP, x0 * T, y0 * T, (x1 - x0) * T, (y1 - y0) * T);
         c.globalAlpha = 1;
       }
@@ -677,7 +706,7 @@ export class Renderer {
     // geology view: what rock lies under the soil
     if (this.geology && !moon) {
       c.globalAlpha = 0.62;
-      c.drawImage(this.geologyFor(w), x0 * TP, y0 * TP, (x1 - x0) * TP, (y1 - y0) * TP, x0 * T, y0 * T, (x1 - x0) * T, (y1 - y0) * T);
+      const TP = tpOf(w); c.drawImage(this.geologyFor(w), x0 * TP, y0 * TP, (x1 - x0) * TP, (y1 - y0) * TP, x0 * T, y0 * T, (x1 - x0) * T, (y1 - y0) * T);
       c.globalAlpha = 1;
       // squares prospectors have searched
       c.strokeStyle = "rgba(255,240,200,.35)"; c.lineWidth = 1; c.setLineDash([4, 4]);
@@ -1004,12 +1033,14 @@ export class Renderer {
     }
   }
 
-  private fog?: { c: OffscreenCanvas | HTMLCanvasElement; big?: OffscreenCanvas | HTMLCanvasElement; v: number; w: World };
+  private fog?: { c: OffscreenCanvas | HTMLCanvasElement; big?: OffscreenCanvas | HTMLCanvasElement; v: number; w: World; wv?: number; at?: number };
   /** pixels of veil per tile: fewer on a huge map */
   private fogScale(w: World) { return w.w * w.h > 250000 ? 2 : 4; }
   /** One pixel per tile: how unknown it is, blurred over two tiles so the edge of the known world is soft. */
   private fogFor(w: World) {
     if (this.fog && this.fog.v === w.seenVersion && this.fog.w === w && this.fog.big) return this.fog.big;
+    // a big real-Earth window: redraw the veil at most three times a second (it costs a few ms)
+    if (this.fog && this.fog.w === w && this.fog.big && this.fog.wv === w.windowVersion && w.real && performance.now() - (this.fog.at ?? 0) < 330) return this.fog.big;
     const cv = this.fog?.w === w ? this.fog.c : (typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(w.w, w.h) : Object.assign(document.createElement("canvas"), { width: w.w, height: w.h }));
     const x = cv.getContext("2d") as CanvasRenderingContext2D;
     const img = x.createImageData(w.w, w.h), d = img.data, S = w.seen, W = w.w, H = w.h;
@@ -1033,8 +1064,81 @@ export class Renderer {
     try { bx.filter = `blur(${FS * 0.9}px)`; } catch { /* no filters: still smoother than before */ }
     bx.drawImage(cv, 0, 0, W * FS, H * FS);
     bx.filter = "none";
-    this.fog = { c: cv, big, v: w.seenVersion, w };
+    this.fog = { c: cv, big, v: w.seenVersion, w, wv: w.windowVersion, at: performance.now() };
     return big;
+  }
+
+  // ---- 2026-12-07 restart, item #3: zooming out over the real Earth ----
+  private overviews = new Map<World, { cv: HTMLCanvasElement; gx0: number; gy0: number; tilesPerPx: number }>();
+  /** The land for 400 km round the start, one pixel a kilometre, coloured from the real data: sea by depth,
+   *  land by what grows there, lit from the north-west on the real heights. Painted once per game. */
+  private overviewFor(w: World) {
+    let o = this.overviews.get(w);
+    if (o) return o;
+    const E = earth(), org = w.origin!;
+    const N = 1200, KM = 67; // a pixel every 670 m
+    const cv = document.createElement("canvas"); cv.width = N; cv.height = N;
+    const c = cv.getContext("2d")!, img = c.createImageData(N, N), d = img.data;
+    const gx0 = -N / 2 * KM, gy0 = -N / 2 * KM;
+    if (E) {
+      const hgt = new Float32Array(N * N), info: { sea: boolean; tree: number; bare: number; snow: number }[] = new Array(N * N);
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        const p = tileToLatLon(org, gx0 + (i + 0.5) * KM, gy0 + (j + 0.5) * KM), s = E.spot(p.lat, p.lon);
+        const wet = E.isWater(p.lat, p.lon);
+        hgt[j * N + i] = s.height; info[j * N + i] = { sea: wet, tree: s.tree, bare: s.bare, snow: s.snow };
+      }
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        const k = j * N + i, f = info[k], h = hgt[k];
+        const gx = hgt[j * N + Math.min(N - 1, i + 1)] - hgt[j * N + Math.max(0, i - 1)], gy = hgt[Math.min(N - 1, j + 1) * N + i] - hgt[Math.max(0, j - 1) * N + i];
+        const lit = Math.max(-0.4, Math.min(0.4, (-gx - gy) / 2000 * 1.5));
+        let r: number, g: number, b: number;
+        if (f.sea) { const dep = Math.min(1, Math.max(0, -h) / 3000); r = 34 - dep * 14; g = 92 - dep * 36; b = 136 - dep * 42; }
+        else if (f.snow > 50) { r = 232; g = 236; b = 242; }
+        else if (f.bare > 50) { r = 206; g = 180; b = 128; }
+        else { const t = f.tree / 100; r = 128 - t * 58; g = 160 - t * 50; b = 84 - t * 30; if (h > 2500) { r = 140; g = 134; b = 120; } }
+        const m = 1 + lit;
+        d[k * 4] = Math.min(255, r * m); d[k * 4 + 1] = Math.min(255, g * m); d[k * 4 + 2] = Math.min(255, b * m); d[k * 4 + 3] = 255;
+      }
+    }
+    c.putImageData(img, 0, 0);
+    o = { cv, gx0, gy0, tilesPerPx: KM };
+    this.overviews.set(w, o);
+    return o;
+  }
+  /** Zoomed out: the region from the overview, the window's own land on top of it where it reaches, the
+   *  fog, and people and buildings as marks big enough to find. */
+  private drawFar(c: CanvasRenderingContext2D, w: World, W: number, H: number, z: number) {
+    const ov = this.overviewFor(w);
+    c.imageSmoothingEnabled = true;
+    const ox = (ov.gx0 - w.ox) * T, oy = (ov.gy0 - w.oy) * T, side = ov.cv.width * ov.tilesPerPx * T;
+    c.drawImage(ov.cv, ox, oy, side, side);
+    // the unknown beyond the window: a veil over the whole map, lifted where people have been
+    c.fillStyle = "rgba(8,10,16,.55)";
+    c.fillRect(ox, oy, side, side);
+    // the window's own land, painted at 2 px a tile, with its fog
+    const TP = tpOf(w);
+    c.drawImage(this.terrain, 0, 0, w.w * TP, w.h * TP, 0, 0, w.w * T, w.h * T);
+    // its fog at the same strength as the veil outside, so unseen land in and out of the window looks alike
+    if (w.seenCount < w.seen.length) { const FS = this.fogScale(w); c.globalAlpha = 0.64; c.drawImage(this.fogFor(w), 0, 0, w.w * FS, w.h * FS, 0, 0, w.w * T, w.h * T); c.globalAlpha = 1; }
+    // buildings and people as marks that keep their size on screen
+    const px = 1 / z;
+    for (const b of w.buildings) { const def = BUILDING[b.kind], sz = Math.max((def?.size ?? 1) * T, 9 * px); c.fillStyle = "#e8a33c"; c.fillRect(b.x * T + T - sz / 2, b.y * T + T - sz / 2, sz, sz); c.strokeStyle = "rgba(0,0,0,.6)"; c.lineWidth = 1.5 * px; c.strokeRect(b.x * T + T - sz / 2, b.y * T + T - sz / 2, sz, sz); }
+    for (const u of w.units) { c.fillStyle = "#fff4dc"; c.beginPath(); c.arc(this.ux(u) * T, this.uy(u) * T, Math.max(T * 0.3, 4 * px), 0, 7); c.fill(); c.strokeStyle = "rgba(0,0,0,.7)"; c.lineWidth = 1.2 * px; c.stroke(); }
+    // night
+    const env = this.env;
+    if (env && settings.dayNight) {
+      const dark = (1 - env.light) * (1 - 0.28 * (env.moon ?? 0));
+      if (dark > 0.01) { c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = `rgba(10,14,34,${Math.min(0.7, dark * 0.75)})`; c.fillRect(0, 0, W, H); }
+    }
+    // scale bar
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    const mPerPx = (TILE_M_R / (T * z)), nice = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000];
+    const m = nice.find((v) => v / mPerPx > 90) ?? nice[nice.length - 1], len = m / mPerPx, dpr = W / Math.max(1, this.rect().width);
+    const bx = 16 * dpr, by = H - 18 * dpr;
+    c.fillStyle = "rgba(10,12,18,.65)"; c.fillRect(bx - 6 * dpr, by - 16 * dpr, len + 12 * dpr, 24 * dpr);
+    c.fillStyle = "#e8e2d4"; c.fillRect(bx, by, len, 2 * dpr);
+    c.font = `600 ${Math.round(11 * dpr)}px 'IBM Plex Mono', monospace`; c.textBaseline = "bottom";
+    c.fillText(m >= 1000 ? `${m / 1000} km` : `${m} m`, bx, by - 3 * dpr);
   }
 
   /** Night, weather and falling things, drawn over the whole screen. */

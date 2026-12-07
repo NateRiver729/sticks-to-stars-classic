@@ -1,4 +1,7 @@
-import { CLASSIC } from "../core/mode";
+import { CLASSIC, EMPTY } from "../core/mode";
+import { earth } from "./earth";
+import { groundPatch, nearestDry, type GroundPatch, type Origin } from "./ground";
+import { originOf } from "../core/calendar";
 import { CLASSIC_NODES } from "../data/classic";
 // A living surface (Earth or the Moon): map, buildings and the people walking around in it.
 // No DOM here, so tests can run whole games.
@@ -276,6 +279,10 @@ export interface Popup { x: number; y: number; text: string; t: number; color: s
 export interface Launch { kind: string; t: number; x: number; y: number; /** v0.60: this one blows up on the way up */ fail?: boolean; /** v0.116: the booster comes back to land: true, or "crash" */ land?: boolean | "crash" }
 
 export interface WorldSave {
+  /** 2026-12-07 restart: the real-Earth window's top-left tile, counted from the start point */
+  win?: [number, number];
+  /** seen land and worn ground outside the window: [chunk key, base64 seen bits] */
+  far?: [string, string][];
   /** v0.90: river ice, cm */
   ice?: number;
   seed: number;
@@ -296,6 +303,9 @@ export interface WorldSave {
   /** map size in tiles (saves before v0.36 have none: they were 150 x 110) */
   size?: [number, number];
 }
+
+const b64 = (a: Uint8Array) => { let s = ""; for (let i = 0; i < a.length; i += 8) { let v = 0; for (let k = 0; k < 8; k++) v |= (a[i + k] ? 1 : 0) << k; s += String.fromCharCode(v); } return btoa(s); };
+const unb64 = (s: string, n: number) => { const b = atob(s), a = new Uint8Array(n); for (let i = 0; i < b.length; i++) { const v = b.charCodeAt(i); for (let k = 0; k < 8; k++) if (v & (1 << k) && i * 8 + k < n) a[i * 8 + k] = 1; } return a; };
 
 export const NAMES = ["Ash", "Bram", "Cora", "Dov", "Esk", "Fen", "Gil", "Hal", "Ivo", "Jun", "Kai", "Lir", "Mo", "Nell", "Oro", "Pim", "Quin", "Rhea", "Sol", "Tam", "Uma", "Vel", "Wren", "Xan", "Yara", "Zed"];
 
@@ -403,10 +413,113 @@ export class World {
   /** someone got hurt */
   onInjury: (u: Unit) => void = () => {};
 
+  // ---- 2026-12-07 restart, item #3: the real Earth at true scale. The world is a window of WINDOW x WINDOW
+  // tiles onto the whole planet; when the view nears its edge it moves (recentre), and land seen outside
+  // it is kept in `far`. Tile (x, y) here is global tile (x + ox, y + oy), counted from the start point. ----
+  static readonly WINDOW = 1024;
+  /** the start point on the globe (real-Earth worlds only) */
+  origin: Origin | null = null;
+  ox = 0; oy = 0;
+  /** the painter's tint per tile, and height in metres (real-Earth worlds) */
+  tint: Uint8Array | null = null;
+  heightM: Float32Array | null = null;
+  /** bumps whenever the window moves, so the renderer can drop what it painted */
+  windowVersion = 0;
+  /** seen land outside the window, by 64-tile chunk of global tiles */
+  private farSeen = new Map<string, Uint8Array>();
+  private campG = { x: 0, y: 0 };
+  /** true for a world built from the real Earth data */
+  get real() { return !!this.origin; }
+
+  private realMap(save?: WorldSave) {
+    const E = earth()!, W = World.WINDOW, o = originOf(this.game.s.loc);
+    this.origin = o;
+    const first = groundPatch(E, o, -W / 2, -W / 2, W, W);
+    const c = nearestDry(first, W / 2 - 1, W / 2 - 1);
+    this.campG = { x: c.x - W / 2, y: c.y - W / 2 };
+    const [ox, oy] = save?.win ?? [-W / 2, -W / 2];
+    const p = ox === -W / 2 && oy === -W / 2 ? first : groundPatch(E, o, ox, oy, W, W);
+    return this.usePatch(p);
+  }
+  private usePatch(p: GroundPatch) {
+    this.ox = p.ox; this.oy = p.oy;
+    this.tint = p.tint; this.heightM = p.height;
+    return { w: p.w, h: p.h, tiles: p.tiles, shade: p.shade, rock: p.rock, nodes: p.nodes, camp: { x: this.campG.x - p.ox, y: this.campG.y - p.oy }, blocks: (t: number) => t === Tile.Water };
+  }
+
+  /** Keep the window round the point being looked at (tiles, in window coordinates). Returns the shift in
+   *  tiles if the window moved, so the caller can move its camera by the same amount. */
+  follow(cx: number, cy: number): { dx: number; dy: number } | null {
+    if (!this.origin) return null;
+    const W = World.WINDOW, STEP = 256, mx = W / 2, my = W / 2;
+    let dx = 0, dy = 0;
+    if (Math.abs(cx - mx) > W / 4) dx = Math.round((cx - mx) / STEP) * STEP;
+    if (Math.abs(cy - my) > W / 4) dy = Math.round((cy - my) / STEP) * STEP;
+    if (!dx && !dy) return null;
+    this.shift(dx, dy);
+    return { dx, dy };
+  }
+
+  /** Move the window by (dx, dy) tiles: the land is built afresh from the data, what people have seen is
+   *  carried over, and everything on the map moves the other way so it stays where it is on Earth. */
+  shift(dx: number, dy: number) {
+    if (!this.origin) return;
+    const W = this.w, H = this.h;
+    // keep what has been seen, by global chunk
+    this.stashSeen();
+    const p = groundPatch(earth()!, this.origin, this.ox + dx, this.oy + dy, W, H, this.nextNodeId());
+    const m = this.usePatch(p);
+    this.tiles = m.tiles; this.shade = m.shade; this.rock = m.rock; this.camp = m.camp;
+    this.roads = new Uint8Array(W * H); this.wear = new Float32Array(W * H);
+    this.nodes = m.nodes; this.nodeById.clear(); for (const n of this.nodes) this.nodeById.set(n.id, n);
+    this.buckets.clear(); this.lastTile.clear();
+    this.seen = new Uint8Array(W * H); this.seenCount = 0;
+    this.unstashSeen();
+    for (const u of this.units) {
+      u.x -= dx; u.y -= dy;
+      for (const q of u.path) { q[0] -= dx; q[1] -= dy; }
+      if (u.explore) { u.explore.x -= dx; u.explore.y -= dy; }
+    }
+    for (const b of this.buildings) { b.x -= dx; b.y -= dy; }
+    this.seenVersion++; this.windowVersion++;
+  }
+  private nextNodeId() { let m = 0; for (const n of this.nodes) if (n.id > m) m = n.id; return m + 1; }
+  private stashSeen() {
+    const C = 64, W = this.w;
+    for (let cy = Math.floor(this.oy / C); cy * C < this.oy + this.h; cy++) for (let cx = Math.floor(this.ox / C); cx * C < this.ox + W; cx++) {
+      const key = `${cx},${cy}`;
+      let chunk = this.farSeen.get(key);
+      let any = false;
+      for (let j = 0; j < C; j++) for (let i = 0; i < C; i++) {
+        const x = cx * C + i - this.ox, y = cy * C + j - this.oy;
+        if (x < 0 || y < 0 || x >= W || y >= this.h) continue;
+        if (this.seen[y * W + x]) { if (!chunk) chunk = new Uint8Array(C * C); chunk[j * C + i] = 1; any = true; }
+      }
+      if (any && chunk) this.farSeen.set(key, chunk);
+    }
+  }
+  private unstashSeen() {
+    const C = 64, W = this.w;
+    for (const [key, chunk] of this.farSeen) {
+      const [cx, cy] = key.split(",").map(Number);
+      if ((cx + 1) * C <= this.ox || cx * C >= this.ox + W || (cy + 1) * C <= this.oy || cy * C >= this.oy + this.h) continue;
+      for (let j = 0; j < C; j++) for (let i = 0; i < C; i++) {
+        if (!chunk[j * C + i]) continue;
+        const x = cx * C + i - this.ox, y = cy * C + j - this.oy;
+        if (x < 0 || y < 0 || x >= W || y >= this.h) continue;
+        if (!this.seen[y * W + x]) { this.seen[y * W + x] = 1; this.seenCount++; }
+      }
+    }
+  }
+  private packFar(): [string, string][] {
+    this.stashSeen();
+    return [...this.farSeen].map(([k, c]) => [k, b64(c)]);
+  }
+
   constructor(public game: Game, public surface: Surface = "earth", seed = Math.floor(Math.random() * 1e9), save?: WorldSave) {
     this.seed = save?.seed ?? seed;
     const size = save ? (save.size ? { w: save.size[0], h: save.size[1] } : OLD_MAP_SIZE[surface]) : MAP_SIZE[surface];
-    const map = generateMap(this.seed, surface, size);
+    const map = surface === "earth" && EMPTY && earth() ? this.realMap(save) : generateMap(this.seed, surface, size);
     this.w = map.w; this.h = map.h;
     this.tiles = map.tiles;
     this.shade = map.shade;
@@ -415,13 +528,16 @@ export class World {
     this.wear = new Float32Array(this.w * this.h);
     this.blocks = map.blocks;
     // v0.329: Classic keeps only the original kinds of resource on the map
-    this.nodes = CLASSIC ? map.nodes.filter((n) => CLASSIC_NODES.has(n.type)) : map.nodes;
+    // (the real Earth's trees, bushes and stones are scenery for now: nothing can gather them yet)
+    this.nodes = this.origin ? map.nodes : CLASSIC ? map.nodes.filter((n) => CLASSIC_NODES.has(n.type)) : map.nodes;
     this.camp = map.camp;
     this.seen = new Uint8Array(this.w * this.h);
     this.riverIce = save?.ice ?? 0;
-    if (save?.seen) this.loadSeen(save.seen);
+    for (const [k, v] of save?.far ?? []) this.farSeen.set(k, unb64(v, 64 * 64));
+    if (this.origin && save) { this.unstashSeen(); }
+    else if (save?.seen) this.loadSeen(save.seen);
     else if (save) { this.seen.fill(1); this.seenCount = this.seen.length; }
-    else this.reveal(this.camp.x + 1, this.camp.y + 1, 7);
+    else this.reveal(this.camp.x + 1, this.camp.y + 1, this.origin ? 45 : 7);
     if (save) {
       save.amounts.forEach((a, i) => { if (this.nodes[i]) this.nodes[i].amount = a; });
       this.buildings = save.buildings;
@@ -452,7 +568,9 @@ export class World {
       found: this.found.size ? [...this.found] : undefined,
       surveyed: this.surveyed.size ? [...this.surveyed] : undefined,
       roads: this.roadList(),
-      seen: this.seenCount >= this.seen.length ? undefined : this.packSeen(),
+      seen: this.origin ? undefined : this.seenCount >= this.seen.length ? undefined : this.packSeen(),
+      win: this.origin ? [this.ox, this.oy] : undefined,
+      far: this.origin ? this.packFar() : undefined,
       size: [this.w, this.h],
       ice: this.riverIce > 0.05 ? Math.round(this.riverIce * 10) / 10 : undefined,
     };
@@ -475,7 +593,10 @@ export class World {
   /** share of the map seen, 0..1 */
   get explored() { return this.seenCount / this.seen.length; }
   /** how far a person can see: further from high ground, and for scouts */
-  sightOf(u: Unit) { return (u.job === "scout" ? Math.min(12, Math.round(5 * this.game.jobMultiplier("scout")) + this.scoutKit) : 3) + (this.game.has("pathfinding") ? 1 : 0) + (u.job === "scout" && this.game.has("rafts") && this.gear.rafts ? 1 : 0); }
+  sightOf(u: Unit) {
+    // 2026-12-07 restart: at true scale a person sees about 400 m over open land, 120 m in the woods
+    if (this.origin) return this.tiles[Math.floor(u.y) * this.w + Math.floor(u.x)] === Tile.Forest ? 12 : 40;
+    return (u.job === "scout" ? Math.min(12, Math.round(5 * this.game.jobMultiplier("scout")) + this.scoutKit) : 3) + (this.game.has("pathfinding") ? 1 : 0) + (u.job === "scout" && this.game.has("rafts") && this.gear.rafts ? 1 : 0); }
   /** v0.160: tiles a scout's skills and kit add: camping out with fire, a fire kit, warm clothes, water to carry, reading the land */
   get scoutKit() {
     if (this.surface !== "earth") return 0;
@@ -488,7 +609,7 @@ export class World {
     this.lastTile.set(u.id, t);
     // seeing new land is worth a little: the unknown pulls you out of camp
     const n = this.reveal(u.x, u.y, this.sightOf(u));
-    if (n && this.surface === "earth") this.game.gainXP(n * 0.03);
+    if (n && this.surface === "earth" && !EMPTY) this.game.gainXP(n * 0.03);
   }
   private packSeen() {
     const b = new Uint8Array(Math.ceil(this.seen.length / 8));

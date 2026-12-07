@@ -7,9 +7,9 @@ import type { World } from "../world/world";
 // the tile kinds (as in world/map.ts), copied so the painting worker stays small
 const Tile = { Water: 0, Sand: 1, Grass: 2, Forest: 3, Hill: 4 } as const;
 /** what painting needs to know about a world (sent to the worker once) */
-export interface GroundSrc { tiles: Uint8Array; w: number; h: number; seed: number; moon: boolean; dist: Float32Array }
+export interface GroundSrc { tiles: Uint8Array; w: number; h: number; seed: number; moon: boolean; dist: Float32Array; tint?: Uint8Array; ox?: number; oy?: number }
 export function groundSrc(w: World): GroundSrc {
-  const src = { tiles: w.tiles.slice(), w: w.w, h: w.h, seed: w.seed % 100000, moon: w.surface === "moon", dist: new Float32Array(0) };
+  const src: GroundSrc = { tiles: w.tiles.slice(), w: w.w, h: w.h, seed: w.seed % 100000, moon: w.surface === "moon", dist: new Float32Array(0), tint: w.tint?.slice(), ox: w.ox, oy: w.oy };
   src.dist = shoreDistance(src);
   return src;
 }
@@ -24,6 +24,18 @@ const EARTH: Record<number, RGB> = {
 const MOON: Record<number, RGB> = {
   [Tile.Water]: [52, 54, 62], [Tile.Sand]: [98, 98, 104], [Tile.Grass]: [146, 146, 152], [Tile.Forest]: [176, 176, 182], [Tile.Hill]: [124, 122, 126],
 };
+/** 2026-12-07 restart: the real Earth's ground colours by climate (see world/ground.ts Tint):
+ *  temperate, dry grass, desert, tundra, snow and ice, tropical, bare rock */
+const TINTS: Record<number, Partial<Record<number, RGB>>> = {
+  1: { [Tile.Grass]: [146, 156, 84], [Tile.Forest]: [92, 112, 58], [Tile.Hill]: [138, 134, 92] },
+  2: { [Tile.Grass]: [196, 172, 118], [Tile.Sand]: [222, 194, 140], [Tile.Forest]: [130, 128, 74], [Tile.Hill]: [176, 146, 104] },
+  3: { [Tile.Grass]: [122, 128, 92], [Tile.Forest]: [74, 94, 64], [Tile.Hill]: [116, 112, 98] },
+  4: { [Tile.Grass]: [232, 236, 242], [Tile.Forest]: [206, 214, 222], [Tile.Hill]: [214, 220, 228], [Tile.Sand]: [226, 230, 236] },
+  5: { [Tile.Grass]: [86, 152, 62], [Tile.Forest]: [44, 100, 42] },
+  6: { [Tile.Grass]: [128, 124, 114], [Tile.Hill]: [124, 118, 110], [Tile.Forest]: [96, 104, 84] },
+};
+export function tinted(base: RGB, tile: number, tint: number): RGB { return TINTS[tint]?.[tile] ?? base; }
+
 const DEEP: RGB = [22, 58, 96], SHALLOW: RGB = [62, 132, 160], WET: RGB = [150, 132, 92], FOAM: RGB = [226, 238, 240];
 
 // ---- noise: hashed value noise, smooth, tileable enough for a map ----
@@ -132,6 +144,7 @@ export function paintChunk(src: GroundSrc, cx: number, cy: number): OffscreenCan
   const c = cv.getContext("2d")!;
   const img = c.createImageData(pw, ph), D = img.data;
   const tile = (x: number, y: number) => w.tiles[Math.max(0, Math.min(H - 1, y)) * W + Math.max(0, Math.min(W - 1, x))];
+  const tintAt = (x: number, y: number) => w.tint ? w.tint[Math.max(0, Math.min(H - 1, y)) * W + Math.max(0, Math.min(W - 1, x))] : 0;
   const dist = (x: number, y: number) => w.dist[Math.max(0, Math.min(H - 1, y)) * W + Math.max(0, Math.min(W - 1, x))];
   const pal = moon ? MOON : EARTH;
   const R2 = 1 / (1.35 * 1.35);
@@ -162,7 +175,7 @@ export function paintChunk(src: GroundSrc, cx: number, cy: number): OffscreenCan
       tot += q;
       if (!moon && t === Tile.Water) { water += q; continue; } // water tiles don't colour the land
       if (t === Tile.Hill) hw += q;
-      const p = pal[t], k = q * q; // squared again: firmer blends between kinds of land
+      const p = w.tint ? tinted(pal[t], t, tintAt(ix + dx, iy + dy)) : pal[t], k = q * q; // squared again: firmer blends between kinds of land
       lr += p[0] * k; lg += p[1] * k; lb += p[2] * k; lw += k;
     }
     water /= tot; hw /= tot;

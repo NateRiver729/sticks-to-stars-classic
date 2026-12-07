@@ -20,6 +20,7 @@ import { ACTIONS, chordOf, keyFor, pretty, rebind } from "../core/keys";
 import type { SaveMeta, SaveStore } from "../core/saves";
 import { DEFAULTS, resetSettings, set, setIn, settings, type Settings } from "../core/settings";
 import { MenuSky } from "./fx";
+import { GlobePicker } from "./globe";
 import { FLASH_MIN, BINARY_MIN, reservoirOf } from "../science/geothermal";
 
 export interface ScreenHooks {
@@ -191,6 +192,8 @@ export class Screens {
     if (this.renaming) { const i = this.el.querySelector<HTMLInputElement>(`[data-rename-input]`); i?.focus(); i?.select(); }
     const sky = this.el.querySelector<HTMLCanvasElement>(".mm-bg");
     if (sky) new MenuSky(sky).start();
+    const gl = this.el.querySelector<HTMLCanvasElement>(".globe-cv");
+    if (gl) new GlobePicker(gl, this.el.querySelector<HTMLElement>(".globe-info")!).start();
   }
 
   private page_(title: string, body: string, wide = false) {
@@ -212,6 +215,7 @@ export class Screens {
     const cell = (c: number) => { const k = Math.max(0, Math.min(1, (c + 30) / 60)); return `hsl(${Math.round(230 - k * 230)} 70% ${Math.round(38 + 12 * Math.sin(k * Math.PI))}%)`; };
     const hemi = (l: Location) => `${Math.abs(l.lat).toFixed(1)}° ${l.lat >= 0 ? "N" : "S"}, ${Math.abs(l.lon).toFixed(1)}° ${l.lon >= 0 ? "E" : "W"}`;
     return `<p class="hint">${EMPTY ? "Every place has its real climate, day length and seasons. There is nothing to make yet: each piece of the game comes back one step at a time." : CLASSIC ? "Every place still has its real climate and seasons to look at, but in Classic nobody freezes and nothing rots." : "Every place uses its real climate: monthly temperatures, rain and day length. Winter matters. Food rots faster in the heat, and people freeze without firewood. If everyone dies, the colony is gone for good."}</p>
+      ${EMPTY ? `<div class="globe-wrap"><canvas class="globe-cv" aria-label="The Earth: drag to turn, scroll to zoom, click to pick a spot"></canvas><div class="globe-info"></div></div><h3 class="quick-h">Or one of the ten old places</h3>` : ""}
       <div class="loc-grid">${LOCATIONS.map((l) => {
         const lo = Math.min(...l.tempC), hi = Math.max(...l.tempC), wet = l.wetDays.reduce((a, b) => a + b, 0);
         return `<button type="button" class="loc-card" data-act="startat" data-loc="${l.id}">
@@ -220,7 +224,7 @@ export class Screens {
           <div class="loc-strip" aria-hidden="true">${l.tempC.map((c, i) => `<i style="background:${cell(c)}" title="${"JFMAMJJASOND"[i]} ${c.toFixed(0)} °C"></i>`).join("")}</div>
           <div class="loc-facts"><span>Coldest month ${lo.toFixed(0)} °C</span><span>Warmest ${hi.toFixed(0)} °C</span><span>${wet} wet days a year</span><span>Köppen ${l.koppen}</span></div>
           <p>${esc(l.blurb)}</p>${EMPTY ? "" : this.landOf(l.id)}</button>`;
-      }).join("")}</div><p class="hint">Climate: ${esc(LOCATIONS[0].source.replace(/"[^"]+"/, "each city's"))}.</p>`;
+      }).join("")}</div><p class="hint">Climate: ${esc(LOCATIONS[0].source.replace(/"[^"]+"/, "each city's"))}.${EMPTY ? " Spots you pick on the globe use NASA POWER (MERRA-2) monthly climate, AWS Terrain Tiles heights and ESA WorldCover 2021 land cover." : ""}</p>`;
   }
 
   private mainMenu() {
@@ -303,6 +307,7 @@ export class Screens {
     return `<div class="credits"><h3>Sticks to Stars</h3><p>Designed by Z. Built with Claude.</p>
       <p>All music and sound is generated live in code with the Web Audio API: ${TRACKS.length} pieces across ${Object.keys(SITUATION_NAME).length} situations, 9 eras and 4 seasons.</p>
       <p>Fonts: Chakra Petch, IBM Plex Sans and IBM Plex Mono (SIL Open Font License).</p>
+      <p>The Earth: heights from AWS Terrain Tiles (Mapzen; SRTM, GMTED2010, ETOPO1 and others), land cover and water from ESA WorldCover 2021 (© ESA WorldCover project, CC BY 4.0), climate from NASA POWER (MERRA-2 monthly means). Detail below 10 km is generated.</p>
       <p>Made with Tauri, Vite and TypeScript.</p></div>`;
   }
 

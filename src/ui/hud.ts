@@ -694,9 +694,11 @@ export class Hud {
         if (kn) rows.push(["Stone", kn.stone], ["For tools", knapName(kn.q)]);
         const sy = w.seasonYield(n.type); if (sy !== 1) rows.push(["This season", `${Math.round(sy * 100)}%`]);
         if (k.requires && !g.has(k.requires)) rows.push(["Needs", k.requires.replace(/_/g, " ")]);
+        // 2026-12-07 restart: nothing can be gathered yet, so only what the thing is, not what it gives
+        if (EMPTY) { const keep = new Set(["Wood", "Ground", "Stone"]); rows.splice(0, rows.length, ...rows.filter((r) => keep.has(r[0]))); }
         const title = fl ? fl.name : k.name, key = `n${n.id}:${rows.map((r) => r[1]).join("|")}`;
         this.selP.el.querySelector(".win-title")!.innerHTML = `Selected <span class="sel-what">${esc(title)}</span>`;
-        if (box.dataset.key !== key) { box.dataset.key = key; box.innerHTML = `<table class="nfacts">${rows.map(([a, b]) => `<tr><td>${a}</td><td>${esc(b)}</td></tr>`).join("")}</table>${fl ? `<p class="hint">${fl.note}</p>` : ""}<p class="hint">Click to send the next free person.</p>`; }
+        if (box.dataset.key !== key) { box.dataset.key = key; box.innerHTML = `<table class="nfacts">${rows.map(([a, b]) => `<tr><td>${a}</td><td>${esc(b)}</td></tr>`).join("")}</table>${fl ? `<p class="hint">${fl.note}</p>` : ""}<p class="hint">${EMPTY ? "Scenery for now: nothing can be gathered yet." : "Click to send the next free person."}</p>`; }
         return;
       }
       this.selP.el.querySelector(".win-title")!.textContent = "Selected";
@@ -1025,7 +1027,12 @@ export class Hud {
       const b = w.buildingAt(h.x, h.y);
       const u = w.unitAt(h.x + 0.5, h.y + 0.5);
       if (u) html = `<b>${u.name}</b> · ${u.job ? JOB[u.job].name : "free"} · ${doing(u)}${(u.wet ?? 0) > 0.6 ? " · soaked through" : (u.wet ?? 0) > 0.2 ? " · damp" : ""}${(u.smog ?? 0) > SMOG.whoSmoke ? ` · breathing ${num(u.smog!)} µg/m³ of smoke` : ""}`;
-      else if (n) {
+      else if (n && EMPTY) {
+        // 2026-12-07 restart: trees, bushes and stones are scenery until gathering comes back
+        const wd = n.type === "tree" && w.surface === "earth" ? w.woodOf(n) : undefined;
+        const SCENERY: Record<string, string> = { tree: "A tree", deadwood: "Fallen branches", berry: "A bush", grass: "Tall grass", rock: "Loose stones" };
+        html = `<b>${wd ? `${esc(wd.name.replace("scots", "Scots"))} tree` : SCENERY[n.type] ?? NODE_KIND[n.type].name}</b>${n.type === "rock" && w.surface === "earth" ? ` · ${w.rockAt(n.x, n.y).name.toLowerCase()}` : ""}`;
+      } else if (n) {
         const k = NODE_KIND[n.type];
         const need = !w.game.has(k.requires) ? ` · needs ${k.requires!.replace(/_/g, " ")}` : "";
         const ore = n.grade != null ? ` · ${MINERAL[w.mineralNow(n)!]?.name.toLowerCase() ?? ""}, ${oreGradeText(w.game.has("fire_assay"), n.type, w.gradeNow(n))}${n.amount < n.max * 0.6 ? " (primary ore, leaner)" : ""}${n.type === "ore" && w.game.has("fire_assay") ? `, ${w.oreP(n).toFixed(2)}% P${w.oreP(n) > 0.3 ? " (phosphoric)" : ""}` : ""}` : "";
