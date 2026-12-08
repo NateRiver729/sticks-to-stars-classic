@@ -915,7 +915,8 @@ export class Renderer {
       c.strokeStyle = !ok ? "#e2675c" : soft ? "#e6aa3c" : "#7cc98a"; c.lineWidth = 2; c.strokeRect(tx * T, ty * T, size * T, size * T);
     } else if (this.hoverTile) {
       const node = w.nodeSeenAt(this.hoverTile.x, this.hoverTile.y);
-      if (node) { c.strokeStyle = w.canHarvest(node) ? "rgba(255,255,255,.7)" : "rgba(226,103,92,.8)"; c.lineWidth = 1.5; c.beginPath(); c.ellipse((node.x + 0.5) * T, (node.y + 0.85) * T, 13, 5, 0, 0, 7); c.stroke(); }
+      // restart: scenery (trees, bushes) gets no ring; a red ring only means "can't gather this yet" once there's something to unlock
+      if (node && (!EMPTY || w.canHarvest(node))) { c.strokeStyle = w.canHarvest(node) ? "rgba(255,255,255,.7)" : "rgba(226,103,92,.8)"; c.lineWidth = 1.5; c.beginPath(); c.ellipse((node.x + 0.5) * T, (node.y + 0.85) * T, 13, 5, 0, 0, 7); c.stroke(); }
     }
 
     // v0.75: the fire front: flames licking up, a glow and a drifting plume
