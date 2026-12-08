@@ -25,7 +25,7 @@ describe("restart #4: gathering", () => {
     expect(trip(c, n)).toBeLessThan(600);
     expect(g.s.r.stones).toBe(Math.min(3, n.max));
   }, 60_000);
-  it("walks at real speed: about 5 km an hour on the flat", () => {
+  it("walks at a forager's pace: about 3.6 km an hour on the flat", () => {
     const { c } = start(52.2, 5.3, 3); // flat Dutch polder land
     const w = c.earth, u = w.units[0];
     const far = w.nodes.filter((n) => n.type === "deadwood" && w.canHarvest(n)).sort((a, b) => Math.hypot(b.x - u.x, b.y - u.y) - Math.hypot(a.x - u.x, a.y - u.y))[0];
@@ -34,8 +34,8 @@ describe("restart #4: gathering", () => {
     const x0 = u.x, y0 = u.y; let d = 0, px = x0, py = y0;
     for (let i = 0; i < 10; i++) { c.tick(1); d += Math.hypot(u.x - px, u.y - py); px = u.x; py = u.y; }
     const kmh = (d * 10 / 1000) / (10 / 60);
-    expect(kmh).toBeGreaterThan(3);
-    expect(kmh).toBeLessThan(5.5);
+    expect(kmh).toBeGreaterThan(2.4);
+    expect(kmh).toBeLessThan(3.9);
   }, 60_000);
   it("picked-over spots stay picked over when the view moves away and back, and fallen wood builds back over a year", () => {
     const { g, c } = start(51.51, -0.13, 4);

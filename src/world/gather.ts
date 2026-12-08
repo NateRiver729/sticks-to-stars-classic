@@ -1,7 +1,7 @@
 // 2026-12-07 restart, plan item #4: one person gathers sticks and stones on the real Earth, one trip per click.
 // Real numbers: a person carries an armful of dry fallen sticks (about 8 kg, some 20 sticks of 0.4 kg) or two
-// or three hand-sized stones (about 2 kg each). They walk at the speed Tobler's hiking function gives for the
-// slope (5 km/h on the flat), slower through woodland, scrub, sand and snow.
+// or three hand-sized stones (about 2 kg each). They walk at a forager's pace, 3.6 km/h on the flat, scaled by
+// Tobler's hiking function for the slope, slower through woodland, scrub, sand and snow.
 import { Tile } from "./map";
 
 /** sticks in one armful, stones in one trip */
@@ -21,8 +21,10 @@ export const TILE_M = 10;
 export const tobler = (slope: number) => 6 * Math.exp(-3.5 * Math.abs(slope + 0.05));
 /** km/h -> tiles a game minute (one simulated second is one game minute) */
 export const kmhToTiles = (kmh: number) => (kmh * 1000) / 60 / TILE_M;
-/** walking on flat open ground, tiles a game minute (5.04 km/h -> 8.4) */
-export const FLAT_TILES = kmhToTiles(tobler(0));
+/** Walking on flat open ground, tiles a game minute. Tobler's 5 km/h is a brisk hike on a path; someone
+ *  foraging through rough country, looking at the ground, goes nearer 3.6 km/h (Z found 5 too quick). -> 6 */
+export const FORAGE_KMH = 3.6;
+export const FLAT_TILES = kmhToTiles(FORAGE_KMH);
 /** how much harder a tile is to cross than open grass (1 = grass) */
 export function groundDrag(tile: number, snow: boolean) {
   const t = tile === Tile.Forest ? 1.35 : tile === Tile.Hill ? 1.25 : tile === Tile.Sand ? 1.2 : 1;
