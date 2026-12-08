@@ -1,6 +1,7 @@
 // v0.329: the Classic content set (see core/mode.ts). Each function takes the full data list and,
 // in Classic mode, returns only what the first version had, rewired to the original prerequisites.
 import { CLASSIC, EMPTY } from "../core/mode";
+import { FIRE_COST } from "../world/fire";
 import type { Building, Job, MissionDef, Tech } from "./types";
 import type { Part } from "./parts";
 
@@ -64,7 +65,10 @@ const CLASSIC_BUILDINGS = new Set(["camp", "stockpile", "leanto", "campfire", "h
 export function classicBuildings(list: Building[]): Building[] {
   if (!CLASSIC) return list;
   // the restart keeps only the camp: the spot on the map the first person starts from (not buildable, holds nothing)
-  if (EMPTY) return list.filter((b) => b.id === "camp").map((b) => ({ ...b, name: "Starting spot", description: "Where the first person starts. Nothing is here yet.", cost: {} }));
+  if (EMPTY) return list.filter((b) => b.id === "camp" || b.id === "campfire").map((b) => b.id === "camp"
+    ? ({ ...b, name: "Starting spot", description: "Where the first person starts, and where the sticks and stones are piled.", cost: {} })
+    // restart #6: the first thing people make, a ring of stones and a stack of kindling by the pile, lit with a hand drill
+    : ({ ...b, requires: undefined, workBoost: undefined, capacity: 0, cost: { ...FIRE_COST }, max: 1, description: "A ring of stones and kindling by the pile, lit with a hand drill. It burns about 4 sticks an hour; its light lets people gather close by after dark, and sleeping by it keeps the night's cold out." }));
   return list.filter((b) => CLASSIC_BUILDINGS.has(b.id)).map((b) => ({ ...b, cost: amounts(b.cost) }));
 }
 

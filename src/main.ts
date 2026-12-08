@@ -162,6 +162,8 @@ function wireSurvival(w: World) {
   w.onField = (b, what) => { if (what !== "harvest") { notes.push("discovery", what === "ripe" ? "A field is ripe: reap it before the grain sheds." : "Frost killed a crop.", when(), { surface: w.surface, x: b.x + 1, y: b.y + 1 }); event(what === "ripe" ? "ripe" : "disaster", what === "ripe" ? "a field is ripe" : "frost killed a crop"); } };
   w.onInjury = (u) => { notes.push("people", `${u.name} was hurt and needs rest.`, when(), { surface: w.surface, x: u.x, y: u.y }); event("injury", `${u.name} was hurt`); };
   w.onSample = () => sfx("coin", 0.4);
+  w.onFire = (what) => { const b = w.fireSpot; if (!b) return; const cam = renderer.cam, d = Math.hypot(b.x * T - cam.x, b.y * T - cam.y), near = d < 900 / cam.zoom; if (!near) return; const k = Math.min(1, cam.zoom / 2);
+    if (what === "lit") { sfx("ignite", k); } else if (what === "fail") sfx("fizzle", k); else if (what === "fed") sfx("drop", k * 0.6); else if (what === "laid") sfx("build", k * 0.7); else if (what === "out") sfx("fizzle", k * 0.6); };
   w.onDeliver = (u) => { const cam = renderer.cam, d = Math.hypot(u.x * T - cam.x, u.y * T - cam.y); if (d < 600 / cam.zoom) sfx("drop", Math.min(1, cam.zoom / 2) * 0.9); };
   w.onFind = (u, n) => { sfx("coin", 0.7); notes.push("discovery", `${u.name} found a buried ${NODE_KIND[n.type].name.toLowerCase()}.`, when(), { surface: w.surface, x: n.x, y: n.y }); event("find", `${u.name} found ore`); };
 }
@@ -562,9 +564,10 @@ function workSounds(dt: number) {
   if (workT > 0 || speed === 0) return;
   workT = 0.35 + Math.random() * 0.5;
   const w = world(), cam = renderer.cam;
-  const near = w.units.filter((u) => (u.state === "work" || (u.state === "station" && (u.job === "weaver" || u.job === "tanner"))) && Math.hypot(u.x * T - cam.x, u.y * T - cam.y) < 500 / cam.zoom);
+  const near = w.units.filter((u) => (u.state === "work" || (u.state === "chore" && u.chore === "light") || (u.state === "station" && (u.job === "weaver" || u.job === "tanner"))) && Math.hypot(u.x * T - cam.x, u.y * T - cam.y) < 500 / cam.zoom);
   if (!near.length) return;
   const u = near[Math.floor(Math.random() * near.length)];
+  if (u.chore === "light") { sfx("drill", Math.min(1, cam.zoom / 2) * 0.8); return; } // restart #6: the hand drill rasping on the hearth board
   const job = u.job ?? "";
   const vol = Math.min(1, cam.zoom / 2) * 0.8;
   const stone = job === "gatherer" && u.node != null && w.nodes.find((n) => n.id === u.node)?.type;
@@ -1186,7 +1189,7 @@ function soundscape(w: World): Soundscape {
     else { if (t === Tile.Forest) forest++; if (w.tileAt(x + 1, y) === Tile.Water || w.tileAt(x - 1, y) === Tile.Water || w.tileAt(x, y + 1) === Tile.Water || w.tileAt(x, y - 1) === Tile.Water) shore++; }
   }
   const inView = (x: number, y: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
-  const fires = w.buildings.filter((b) => (b.kind === "campfire" || b.kind === "kiln" || b.kind === "clamp" || b.kind === "furnace" || b.kind === "limekiln" || b.kind === "balloonfield") && inView(b.x, b.y)).length;
+  const fires = w.buildings.filter((b) => ((b.kind === "campfire" && (!w.fire || w.fire.uid !== b.uid || w.fire.stage === "lit")) || b.kind === "kiln" || b.kind === "clamp" || b.kind === "furnace" || b.kind === "limekiln" || b.kind === "balloonfield") && inView(b.x, b.y)).length;
   let wild_fire = 0; for (const [i] of w.burning) if (inView(i % w.w, (i / w.w) | 0)) wild_fire++;
   const game = w.nodes.filter((nd) => (nd.type === "game") && nd.amount > 0 && inView(nd.x, nd.y) && w.isSeen(nd.x, nd.y)).length;
   const people = w.units.filter((u) => inView(u.x, u.y)).length;

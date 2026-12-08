@@ -85,7 +85,7 @@ export class Colony {
   private burnFuel(dt: number) {
     const g = this.game, air = this.earth.airC;
     // 2026-12-07 restart #4: no fire yet (plan item #6): the sticks gathered just lie in their heap
-    if (EMPTY) { this.fuelUse = 0; this.earth.fireLit = this.game.fireLit = air >= 12; return; }
+    if (EMPTY) { this.fuelUse = 0; this.game.fireLit = this.earth.fireLit; return; } // restart #6: the campfire keeps its own wood (world.ts)
     const people = this.earth.workers.length;
     // v0.51: a hearth banked with ash overnight, and houses that hold heat, burn less
     const thrift = (g.has("fire_keeping") ? 0.75 : 1) * (g.has("mudbrick") ? 0.9 : 1);

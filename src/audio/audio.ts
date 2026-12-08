@@ -8,7 +8,7 @@ import { Conductor, type MusicContext, type StingerKind, setMusicRegion } from "
 import type { Out } from "./synth";
 import type { Track } from "./tracks";
 
-export type Sfx = "click" | "order" | "deny" | "build" | "research" | "level" | "launch" | "arrive" | "chop" | "pick" | "dig" | "coin" | "alarm" | "thunder" | "demolish" | "undo" | "splash" | "spear" | "loom" | "scrape" | "knap" | "snap" | "drop";
+export type Sfx = "click" | "order" | "deny" | "build" | "research" | "level" | "launch" | "arrive" | "chop" | "pick" | "dig" | "coin" | "alarm" | "thunder" | "demolish" | "undo" | "splash" | "spear" | "loom" | "scrape" | "knap" | "snap" | "drop" | "ignite" | "fizzle" | "drill";
 export type UiSound = "click" | "hover" | "open" | "close" | "toggle" | "notify" | "error" | "type";
 
 let ctx: AudioContext | null = null;
@@ -135,6 +135,10 @@ export function sfx(name: Sfx, v = 1) {
     case "loom": tone(330 + Math.random() * 40, t, 0.04, { type: "triangle", vol: 0.1 * v, filter: 1800 }); tone(250, t + 0.16, 0.05, { type: "triangle", vol: 0.08 * v, filter: 1500 }); break;
     case "scrape": noise(t, 0.3, { vol: 0.08 * v, freq: 3000, q: 2, sweep: 2000 }); break;
     // 2026-12-07 restart #4: a dry stick snapping as it's picked up; an armful or stones set down on the heap
+    // restart #6: the fire catches (a soft whoosh, then crackles); a drill try that fails (a dry rasp dying away); the drill spinning
+    case "ignite": noise(t, 0.9, { vol: 0.3 * v, freq: 500, q: 0.7, sweep: 1400 }); for (let i = 0; i < 7; i++) noise(t + 0.25 + i * (0.08 + Math.random() * 0.12), 0.025, { vol: 0.16 * v, freq: 2200 + Math.random() * 1600, q: 4 }); break;
+    case "fizzle": noise(t, 0.5, { vol: 0.12 * v, freq: 1600, q: 1.2, sweep: 500 }); break;
+    case "drill": for (let i = 0; i < 4; i++) noise(t + i * 0.11, 0.08, { vol: 0.08 * v, freq: 900 + (i % 2) * 300, q: 2.5 }); break;
     case "snap": noise(t, 0.035, { vol: 0.28 * v, freq: 2600 + Math.random() * 900, q: 3 }); noise(t + 0.03, 0.06, { vol: 0.1 * v, freq: 1400, q: 1.5 }); break;
     case "drop": noise(t, 0.18, { vol: 0.22 * v, freq: 420, q: 0.9, sweep: 200 }); for (let i = 0; i < 3; i++) noise(t + 0.04 + i * 0.05, 0.04, { vol: 0.09 * v, freq: 1800 + Math.random() * 800, q: 3 }); break;
     case "knap": tone(3200 + Math.random() * 800, t, 0.03, { type: "square", vol: 0.05 * v, filter: 6000 }); tone(1800, t + 0.01, 0.05, { type: "sine", vol: 0.05 * v, slide: 0.7 }); break;

@@ -1,5 +1,6 @@
 import { LOAD_OF, XP } from "../world/gather";
 import { CLASSIC, EMPTY } from "../core/mode";
+import { BURN_KGH, FIRE_COST, KINDLING, LAY_MIN, STICK_KG, STIFF_SLOW } from "../world/fire";
 // The interface over the surface views, built on dockable panels:
 //   Colony (stock, people, build), Selection, Tracker, Build queue, Chronicle, Notifications, Encyclopedia,
 // plus the hotbar, minimap and hover info. rebuild() redraws lists when unlocks change; refresh() updates
@@ -84,7 +85,9 @@ export function doing(u: Unit) {
   const job = u.job ? JOB[u.job] : undefined;
   if (u.state === "sleep") return (u.sick ?? 0) > 0 ? "Sick in bed" : (u.injured ?? 0) > 0 ? "Resting an injury" : u.ailing === "cold" ? "Asleep, shivering" : "Asleep";
   if (u.then === "sleep") return (u.injured ?? 0) > 0 ? "Hurt: going to rest" : "Going to bed";
-  if (!job) return u.state === "walk" ? "Walking" : "Idle";
+  if (u.chore) { const c = { lay: ["Going to lay the campfire", "Laying the campfire"], light: ["Going to light the fire", "Spinning the hand drill"], feed: ["Fetching sticks for the fire", "Putting sticks on the fire"] }[u.chore]; return c[u.state === "chore" ? 1 : 0]; } // restart #6
+  const stiff = (u.stiff ?? 0) > 0.1 ? " (stiff from the cold night)" : "";
+  if (!job) return (u.state === "walk" ? "Walking" : "Idle") + stiff;
   if (u.stranded) return `Needs a ${BUILDING[job.stations![0]].name.toLowerCase()}`;
   if (u.carry) return `${u.carry.hauled ? "Hauling" : "Carrying"} ${num(u.carry.amt)} ${lower(u.carry.res)}`;
   if (job.hauls) return u.state === "walk" ? "Going to pick up goods" : "Looking for goods to haul";
@@ -793,9 +796,7 @@ export class Hud {
       chain(s.r.food > g.population * FOOD_PER_PERSON * DAY * 8 && s.r.drymeat < g.population * 20, "smokerack", "smoker", "🥩", "put the surplus by", "Fresh food rots in days; dried meat keeps a year");
     }
     // v0.326: one person and a food goal already says "click a bush": don't say it twice
-    if (EMPTY) goals.push(g.s.r.sticks + g.s.r.stones < 1
-      ? { icon: "🪵", text: "Gather sticks and stones", sub: "Click fallen branches or loose stones on the map. Your person walks there and carries one load home." }
-      : { icon: "🪵", text: `${Math.floor(g.s.r.sticks)} sticks, ${Math.floor(g.s.r.stones)} stones by the starting spot`, sub: "Nothing uses them yet: fire comes next in the plan. Keep gathering, or look around the world." });
+    if (EMPTY) for (const x of this.fireGoals()) goals.push(x);
     else if (idle && !(g.population <= 1 && goals.some((x) => x.act === "node:berry"))) goals.push({ icon: "🙋", text: `${idle} ${idle === 1 ? "person has" : "people have"} nothing to do`, sub: "Click to find them, then pick a job on the card beside them", act: "idle:" });
     if (g.population >= g.housing) { const bed = BUILDINGS.filter((b) => b.housing && b.surface === w.surface && g.has(b.requires) && b.max !== 0).sort((a, b) => (b.housing ?? 0) - (a.housing ?? 0))[0]; if (bed) goals.push({ icon: "🛏", text: `Build a ${bed.name.toLowerCase()} so the next person has a bed`, sub: `Sleeps ${bed.housing}`, act: `build:${bed.id}` }); }
     const tight = (Object.keys(s.r) as ResourceId[]).filter((k) => Number.isFinite(g.cap(k)) && s.r[k] >= g.cap(k) * 0.9);
@@ -1025,6 +1026,33 @@ export class Hud {
       <div class="row-gap bacts">${cap && jobs.length ? `<button type="button" data-bact="copy" data-tip="text:Copy how many people work here (${pretty(keyFor("copy"))})">Copy staffing</button><button type="button" data-bact="paste" ${canPaste ? "" : "disabled"} data-tip="text:Fill this building the same way (${pretty(keyFor("paste"))})">Paste</button>` : ""}${cap && jobs.length && w.buildings.filter((x) => x.kind === b.kind).length > 1 ? `<button type="button" data-bact="fillall" data-tip="text:Put free people into every ${def.name.toLowerCase()} until they're full">Fill every ${def.name.toLowerCase()}</button>` : ""}<span class="grow"></span><a data-cx="bld:${b.kind}" class="cx-link">Encyclopedia</a>${def.max !== 0 ? `<button type="button" class="danger" data-bact="demolish" data-tip="text:Take it down and get half the materials back (${pretty(keyFor("demolish"))}). Undo gives everything back.">Demolish</button>` : ""}</div>`;
   }
 
+  /** restart #6: what the goals panel says about the pile and the campfire */
+  private fireGoals(): { icon: string; text: string; sub?: string; act?: string; pct?: number }[] {
+    const w = this.w, g = this.g, r = g.s.r, f = w.fire, out: { icon: string; text: string; sub?: string; act?: string; pct?: number }[] = [];
+    const sticks = Math.floor(r.sticks), stones = Math.floor(r.stones);
+    const hrs = (h: number) => (h >= 1.5 ? `about ${Math.round(h)} hours` : h >= 0.75 ? "about an hour" : "under an hour");
+    if (!f) {
+      if (sticks + stones < 1) out.push({ icon: "🪵", text: "Gather sticks and stones", sub: "Click fallen branches or loose stones on the map. Your person walks there and carries one load home." });
+      else if (g.canAfford(FIRE_COST)) out.push({ icon: "🔥", text: "Make a campfire", sub: `Click here, then a spot by the pile. It takes ${FIRE_COST.stones} stones and ${FIRE_COST.sticks} sticks (you have ${stones} and ${sticks}).`, act: "build:campfire" });
+      else out.push({ icon: "🔥", text: "Gather for a campfire", sub: `${Math.min(sticks, FIRE_COST.sticks)} of ${FIRE_COST.sticks} sticks and ${Math.min(stones, FIRE_COST.stones)} of ${FIRE_COST.stones} stones by the pile.`, pct: (Math.min(1, r.sticks / FIRE_COST.sticks) + Math.min(1, r.stones / FIRE_COST.stones)) / 2 });
+      return out;
+    }
+    const tending = (c: string) => w.units.find((u) => u.chore === c);
+    if (f.stage === "lay") { const u = tending("lay"); out.push({ icon: "🪨", text: "Laying the campfire", sub: u ? `${u.name} is setting the ring of stones and stacking kindling.` : "The next free person will lay it.", pct: f.work / LAY_MIN }); }
+    else if (f.stage === "cold" && !f.litAt) { const u = tending("light"); out.push({ icon: "🔥", text: "Drilling for fire", sub: u ? `${u.name} is spinning the hand drill${f.tries ? ` (try ${f.tries + 1})` : ""}. Rain, snow and wind make it harder.` : "The next free person will try the hand drill.", pct: f.need ? f.work / f.need : 0 }); }
+    else if (f.stage === "lit") out.push({ icon: "🔥", text: "The campfire is burning", sub: `${hrs(w.fireHours)} of wood on it${w.fireRate < BURN_KGH ? " (banked low for the day)" : ""} · ${sticks} sticks in the pile. People can gather inside its light after dark.` });
+    else if (f.stage === "embers") out.push({ icon: "🔥", text: "The campfire is down to embers", sub: sticks ? "The next free person will put sticks on and blow it back to life." : "Bring sticks before the embers go cold, or it needs the drill again." });
+    else { const u = tending("light"); out.push({ icon: "🔥", text: "The campfire is out", sub: u ? `${u.name} is trying the hand drill.` : sticks < KINDLING ? `It needs ${KINDLING} sticks of kindling and the drill.` : "Someone will drill for fire again towards evening." }); }
+    // the night ahead
+    if (f.stage !== "lay" && w.env && w.env.timeOfDay > 0.5 && !w.night) {
+      const need = Math.max(0, Math.ceil(((24 - w.env.timeOfDay * 24 + Math.max(5, w.env.sunrise * 24)) * BURN_KGH - f.kg) / STICK_KG));
+      if (sticks < need) out.push({ icon: "🌙", text: "Not enough sticks for the night", sub: `The fire needs about ${need} sticks to burn till morning; the pile has ${sticks}.`, pct: sticks / need });
+    }
+    const stiff = w.units.filter((u) => (u.stiff ?? 0) > 0.1);
+    if (stiff.length) { const worst = Math.max(...stiff.map((u) => u.stiff ?? 0)); out.push({ icon: "🥶", text: `${stiff.length === 1 ? `${stiff[0].name} is` : `${stiff.length} people are`} stiff from a cold night`, sub: `Up to ${Math.round(STIFF_SLOW * worst * 100)}% slower until it wears off. Sleeping by a burning fire prevents it, and a few minutes by one cures it.` }); }
+    return out;
+  }
+
   renderInfo() {
     const w = this.w, h = this.r.hoverTile;
     let html = "";
@@ -1033,6 +1061,10 @@ export class Hud {
       const b = w.buildingAt(h.x, h.y);
       const u = w.unitAt(h.x + 0.5, h.y + 0.5);
       if (u) html = `<b>${u.name}</b> · ${u.job ? JOB[u.job].name : "free"} · ${doing(u)}${(u.wet ?? 0) > 0.6 ? " · soaked through" : (u.wet ?? 0) > 0.2 ? " · damp" : ""}${(u.smog ?? 0) > SMOG.whoSmoke ? ` · breathing ${num(u.smog!)} µg/m³ of smoke` : ""}`;
+      else if (b && EMPTY && b.kind === "campfire" && w.fire?.uid === b.uid) {
+        const f = w.fire, st = { lay: "waiting to be laid", cold: f.litAt ? "out (cold)" : "laid, waiting for fire", lit: w.fireRate < BURN_KGH ? "banked low for the day" : "burning", embers: "embers" }[f.stage];
+        html = `<b>Campfire</b> · ${st}${f.stage === "lit" ? ` · ${f.kg.toFixed(1)} kg of wood, ${w.fireHours >= 1 ? `${Math.round(w.fireHours)} h` : `${Math.round(w.fireHours * 60)} min`} left at ${w.fireRate} kg an hour` : f.stage === "embers" ? ` · ${Math.round(f.ember * 60)} min before they go cold` : ""}${f.litAt ? ` · ${Math.round(f.burnt)} sticks burnt so far` : ""}`;
+      }
       else if (n && EMPTY) {
         // 2026-12-07 restart: trees, bushes and stones are scenery until gathering comes back
         const wd = n.type === "tree" && w.surface === "earth" ? w.woodOf(n) : undefined;

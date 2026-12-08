@@ -33,6 +33,6 @@ export function groundDrag(tile: number, snow: boolean) {
 
 /** 2026-12-08 restart #5 (v0.0.5): everything people do earns experience (Z: "all things your characters can do
  *  get a certain amount of XP"), and each level needs half as much again as the one before */
-export const XP = { pickSticks: 10, pickStones: 8, home: 10, per100m: 1, perHectareSeen: 1 };
+export const XP = { pickSticks: 10, pickStones: 8, home: 10, per100m: 1, perHectareSeen: 1, layFire: 20, drillTry: 5, fireLit: 25, feedStick: 1 };
 export const XP_FIRST = 800, XP_GROWTH = 1.8;
 export const xpToNext = (level: number) => Math.round(XP_FIRST * Math.pow(XP_GROWTH, level - 1));

@@ -18,7 +18,7 @@ describe("restart: content removed", () => {
     expect(QUESTS.length).toBe(0);
     expect(MISSIONS.length).toBe(0);
     expect(PARTS.length).toBe(0);
-    expect(BUILDINGS.map((b) => b.id)).toEqual(["camp"]);
+    expect(BUILDINGS.map((b) => b.id)).toEqual(["camp", "campfire"]); // restart #6 brought back the campfire
   });
   it("starts with nothing in store and nothing to gather on the map", () => {
     const g = new Game(freshState(), rng(1));

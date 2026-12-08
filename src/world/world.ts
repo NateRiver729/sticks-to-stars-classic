@@ -2,6 +2,7 @@ import { CLASSIC, EMPTY } from "../core/mode";
 import { earth } from "./earth";
 import { groundPatch, nearestDry, type GroundPatch, type Origin } from "./ground";
 import { LOAD_OF, PICK_MIN, SPOT_STOCK, FLAT_TILES, tobler, groundDrag, XP } from "./gather";
+import { BANK_KGH, BURN_KGH, COLD_DAY_C, DRILL_MIN, EMBER_H, FEED_BELOW_H, FEED_STICKS, FIRE_COST, KINDLING, LAY_MIN, LIGHT_TILES, PLACE_TILES, STICK_KG, STIFF_FIRE_MIN, STIFF_WEAR_H, WARM_TILES, drillChance, douseChance, limber, stiffFrom, type FireState } from "./fire";
 import { originOf } from "../core/calendar";
 import { CLASSIC_NODES } from "../data/classic";
 // A living surface (Earth or the Moon): map, buildings and the people walking around in it.
@@ -112,8 +113,8 @@ export const HAUL_LOAD = 15; // what one person carries in a trip
 /** Ideas, not things: these skip the output pile and storage. */
 const ABSTRACT = new Set<string>(["knowledge"]);
 
-export type UnitState = "idle" | "walk" | "work" | "station" | "hold" | "sleep" | "survey" | "repair";
-export type Then = "work" | "deliver" | "station" | "idle" | "hold" | "pickup" | "sleep" | "survey" | "repair";
+export type UnitState = "idle" | "walk" | "work" | "station" | "hold" | "sleep" | "survey" | "repair" | "chore";
+export type Then = "work" | "deliver" | "station" | "idle" | "hold" | "pickup" | "sleep" | "survey" | "repair" | "chore";
 /** prospectors search the land in squares this many tiles across */
 export const SURVEY_CELL = 6;
 /** game minutes to search one square */
@@ -203,6 +204,10 @@ export interface Unit {
   once?: boolean;
   /** 2026-12-07 restart #4: game minutes still to spend out of sight before heading on (outside the window) */
   away?: number;
+  /** restart #6: tending the campfire: laying it, drilling for an ember, or putting sticks on */
+  chore?: "lay" | "light" | "feed";
+  /** restart #6: 0..1, how stiff a cold night without a fire left them (slows them until it wears off) */
+  stiff?: number;
   carry?: { res: ResourceId; amt: number; hauled?: boolean; grade?: number; /** v0.40: a hunter brings the skin home too */ hides?: number; /** v0.159: and the bones */ bone?: number; /** v0.92: % P in iron ore */ p?: number };
   /** the square a prospector is searching */
   survey?: number;
@@ -288,12 +293,14 @@ export interface WorldSave {
   far?: [string, string][];
   /** 2026-12-07 restart #4: spots picked over, by global tile: what was left and when */
   taken?: [string, number, number][];
+  /** restart #6: the campfire */
+  fire?: FireState;
   /** v0.90: river ice, cm */
   ice?: number;
   seed: number;
   amounts: number[];
   buildings: PlacedBuilding[];
-  units: (Pick<Unit, "id" | "name" | "x" | "y" | "job" | "building"> & Partial<Pick<Unit, "hp" | "rest" | "warm" | "injured" | "sick" | "disease" | "fatal" | "treated" | "immune" | "vax">>)[];
+  units: (Pick<Unit, "id" | "name" | "x" | "y" | "job" | "building"> & Partial<Pick<Unit, "hp" | "rest" | "warm" | "stiff" | "injured" | "sick" | "disease" | "fatal" | "treated" | "immune" | "vax">>)[];
   nextId: number;
   /** finished goods waiting at buildings: [building uid, amounts] */
   piles?: [number, Partial<Record<ResourceId, number>>][];
@@ -417,6 +424,10 @@ export class World {
   onSample: (u: Unit, mineral: string) => void = () => {};
   /** 2026-12-07 restart #4: a load set down at home (for the sound) */
   onDeliver: (u: Unit, res: string) => void = () => {};
+  /** restart #6: something happened at the campfire, for sounds: laid, a drill try failed, lit, fed, went out */
+  onFire: (what: "laid" | "fail" | "lit" | "fed" | "embers" | "out") => void = () => {};
+  /** restart #6: the campfire, once one is placed */
+  fire?: FireState;
   /** someone got hurt */
   onInjury: (u: Unit) => void = () => {};
 
@@ -615,6 +626,7 @@ export class World {
     this.seed = save?.seed ?? seed;
     const size = save ? (save.size ? { w: save.size[0], h: save.size[1] } : OLD_MAP_SIZE[surface]) : MAP_SIZE[surface];
     for (const [k, a, t] of save?.taken ?? []) this.taken.set(k, [a, t]);
+    if (save?.fire) this.fire = { ...save.fire };
     const map = surface === "earth" && EMPTY && earth() ? this.realMap(save) : generateMap(this.seed, surface, size);
     this.w = map.w; this.h = map.h;
     this.tiles = map.tiles;
@@ -658,7 +670,7 @@ export class World {
       seed: this.seed,
       amounts: this.nodes.map((n) => Math.round(n.amount * 10) / 10),
       buildings: this.buildings,
-      units: this.units.map(({ id, name, x, y, job, once, building, hp, rest, warm, injured, sick, disease, fatal, treated, immune, vax }) => ({ id, name, x, y, job: once ? null : job, building, hp: Math.round(hp * 10) / 10, rest: Math.round(rest * 1000) / 1000, warm: Math.round(warm * 1000) / 1000, injured: injured && injured > 0 ? Math.round(injured) : undefined, sick: sick && sick > 0 ? Math.round(sick) : undefined, disease, fatal, treated, immune, vax })),
+      units: this.units.map(({ id, name, x, y, job, once, building, hp, rest, warm, stiff, injured, sick, disease, fatal, treated, immune, vax }) => ({ id, name, x, y, job: once ? null : job, building, hp: Math.round(hp * 10) / 10, rest: Math.round(rest * 1000) / 1000, warm: Math.round(warm * 1000) / 1000, stiff: stiff && stiff > 0.005 ? Math.round(stiff * 1000) / 1000 : undefined, injured: injured && injured > 0 ? Math.round(injured) : undefined, sick: sick && sick > 0 ? Math.round(sick) : undefined, disease, fatal, treated, immune, vax })),
       nextId: this.nextId,
       piles: [...this.piles].filter(([, a]) => pileTotal(a) > 0.01).map(([uid, a]) => [uid, { ...a }]),
       found: this.found.size ? [...this.found] : undefined,
@@ -670,6 +682,7 @@ export class World {
       taken: this.origin ? (this.recordTaken(), [...this.taken].map(([k, [a, t]]) => [k, Math.round(a * 10) / 10, Math.round(t)] as [string, number, number])) : undefined,
       size: [this.w, this.h],
       ice: this.riverIce > 0.05 ? Math.round(this.riverIce * 10) / 10 : undefined,
+      fire: this.fire ? { ...this.fire } : undefined,
     };
   }
 
@@ -1118,7 +1131,7 @@ export class World {
   canPlace(kind: string, tx: number, ty: number) {
     const size = BUILDING[kind].size;
     const c = { x: this.camp.x + 1, y: this.camp.y + 1 };
-    if (Math.hypot(tx + size / 2 - c.x, ty + size / 2 - c.y) > BUILD_RADIUS) return false;
+    if (Math.hypot(tx + size / 2 - c.x, ty + size / 2 - c.y) > this.buildRadius(kind)) return false;
     for (let y = ty; y < ty + size; y++) for (let x = tx; x < tx + size; x++) {
       if (x < 1 || y < 1 || x >= this.w - 1 || y >= this.h - 1) return false;
       const t = this.tileAt(x, y);
@@ -1133,6 +1146,8 @@ export class World {
     if (kind === "aqueduct" && !this.springFor(tx, ty)) return false;
     return true;
   }
+  /** how far from the starting spot this can go, tiles (restart #6: the campfire stays by the pile) */
+  buildRadius(kind: string | null) { return EMPTY && kind === "campfire" ? PLACE_TILES : BUILD_RADIUS; }
   /** a land tile with river or lake right beside it */
   onBank(x: number, y: number) {
     return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => this.blocks(this.tileAt(x + dx, y + dy)) && this.tileAt(x + dx, y + dy) === 0);
@@ -1172,6 +1187,15 @@ export class World {
     }
     this.buildings.push(pb);
     this.game.s.builds[kind] = (this.game.s.builds[kind] ?? 0) + 1;
+    if (EMPTY && kind === "campfire") {
+      // restart #6: the spot is marked and the stones and sticks set aside; someone free lays it, then drills for fire
+      this.fire = { uid: pb.uid, stage: "lay", work: 0, kg: 0, ember: 0, tries: 0, burnt: 0, taken: FIRE_COST.sticks };
+      this.track("sticks", -FIRE_COST.sticks); this.track("stones", -FIRE_COST.stones);
+      this.game.log("A spot for the campfire is marked by the pile. Someone free will lay a ring of stones and stack the kindling, then try for fire with a hand drill.");
+      this.popup(tx + 0.5, ty, "Campfire spot", "#e6e4dc");
+      this.game.onStructureChange();
+      return true;
+    }
     this.game.gainXP(3);
     this.game.log(`Built ${aAn(b.name)} ${b.name.toLowerCase()}${this.surface === "moon" ? " on the Moon" : ""}.`);
     this.popup(tx + b.size / 2, ty, b.name, "#e6e4dc");
@@ -1188,6 +1212,7 @@ export class World {
     for (const u of this.units) if (u.building === b.uid || u.haulFrom === b.uid) this.setJob(u, null);
     for (const [k, v] of Object.entries(this.piles.get(b.uid) ?? {})) this.game.add(k as ResourceId, v!, true);
     this.piles.delete(b.uid);
+    if (this.fire?.uid === b.uid) { this.fire = undefined; this.fireLit = false; for (const u of this.units) if (u.chore) { u.chore = undefined; u.state = "idle"; u.timer = 0; u.path = []; } }
     this.buildings.splice(i, 1);
     this.game.s.builds[b.kind] = Math.max(0, (this.game.s.builds[b.kind] ?? 1) - 1);
     for (const [k, v] of Object.entries(def.cost)) this.game.s.r[k as ResourceId] += v! * refund;
@@ -1251,6 +1276,7 @@ export class World {
 
   setJob(u: Unit, jobId: string | null) {
     if (u.carry) this.deliver(u);
+    u.chore = undefined;
     u.job = jobId;
     u.vehicle = undefined; u.shed = undefined; u.railBack = undefined;
     u.orderNode = undefined;
@@ -1284,10 +1310,12 @@ export class World {
     if (!node) return "";
     const job = this.jobForNode(node);
     if (!job || !this.canHarvest(node)) return `Needs ${needsName(node)}`;
+    if (this.dark && !this.inLight(node.x + 0.5, node.y + 0.5)) return this.fireLit ? "Too dark out there: only inside the firelight" : "Too dark to find anything until morning";
     // v0.180: anyone without a chosen job will go; someone already out on a one-off errand is turned round if nobody else is free
     const free = this.units.filter((u) => !u.job || u.once);
     if (!free.length) return "Nobody is free. Stop someone's work first.";
-    free.sort((a, b) => (a.once ? 1000 : 0) + Math.hypot(a.x - node.x, a.y - node.y) - (b.once ? 1000 : 0) - Math.hypot(b.x - node.x, b.y - node.y));
+    // someone tending the fire is asked last
+    free.sort((a, b) => (a.once ? 1000 : 0) + (a.chore ? 500 : 0) + Math.hypot(a.x - node.x, a.y - node.y) - (b.once ? 1000 : 0) - (b.chore ? 500 : 0) - Math.hypot(b.x - node.x, b.y - node.y));
     const u = free[0];
     this.setJob(u, job.id);
     u.orderNode = node.id; u.once = true;
@@ -1323,6 +1351,156 @@ export class World {
     u.state = "walk";
     u.then = then;
     u.timer = 0;
+  }
+
+  // ---------- restart #6: the campfire ----------
+  /** after nightfall: the sun well down and the sky dark (restart #6) */
+  get dark() { return EMPTY && !!this.env && this.env.light < 0.1; }
+  /** the campfire building, if there is one */
+  get fireSpot() { return this.fire ? this.buildings.find((b) => b.uid === this.fire!.uid) : undefined; }
+  /** inside the light of a burning fire */
+  inLight(x: number, y: number) {
+    const b = this.fire?.stage === "lit" ? this.fireSpot : undefined;
+    return !!b && Math.hypot(x - b.x - 0.5, y - b.y - 0.5) <= LIGHT_TILES + 0.5;
+  }
+  /** the evening and night (and any cold day): the fire is kept burning, not banked */
+  private get fireWanted() {
+    const e = this.env;
+    if (!e) return true;
+    return this.night || e.timeOfDay > e.sunset - 1 / 24 || e.timeOfDay < e.sunrise || this.airC < COLD_DAY_C;
+  }
+  /** kg of wood an hour the fire is burning right now */
+  get fireRate() { return this.fire?.stage === "lit" ? (this.fireWanted ? BURN_KGH : BANK_KGH) : 0; }
+  /** hours of wood left on the fire at the current rate */
+  get fireHours() { const r = this.fireRate || BURN_KGH; return (this.fire?.kg ?? 0) / r; }
+  /** hours until people get up again */
+  private hoursToWake() {
+    const e = this.env;
+    if (!e) return 8;
+    const wake = Math.min(7.5 / 24, Math.max(5 / 24, e.sunrise - 0.5 / 24));
+    return (((wake - e.timeOfDay) % 1 + 1) % 1) * 24;
+  }
+  /** take sticks off the pile for the fire */
+  private fireSticks(n: number) {
+    const k = Math.min(n, Math.floor(this.game.s.r.sticks));
+    if (k <= 0) return 0;
+    this.game.s.r.sticks -= k; this.track("sticks", -k);
+    this.fire!.taken = (this.fire!.taken ?? 0) + k;
+    return k;
+  }
+  private burnLog(kg: number) { const f = this.fire!; f.kg = Math.max(0, f.kg - kg); f.burnt += kg / STICK_KG; }
+  /** burn the wood, let it die to embers and go cold, and let the weather at it */
+  private updateCampfire(dt: number) {
+    const f = this.fire, e = this.env;
+    if (!f) { if (EMPTY) this.fireLit = false; return; }
+    if (f.stage === "lit") {
+      this.burnLog((this.fireRate * dt) / 60);
+      const wet = e ? douseChance(e.weather, e.intensity, f.kg) : 0;
+      if (wet > 0 && this.game.random() < (wet * dt) / 60) {
+        f.stage = "cold"; f.ember = 0;
+        this.game.log(`The ${e!.weather === "storm" ? "storm" : e!.weather} put the campfire out. It will need the drill again once it eases.`, "bad");
+        this.onFire("out");
+      } else if (f.kg <= 0) { f.stage = "embers"; f.ember = EMBER_H; this.onFire("embers"); }
+    } else if (f.stage === "embers") {
+      if (f.kg > 0) { f.stage = "lit"; }
+      else { f.ember -= dt / 60; if (f.ember <= 0) { f.stage = "cold"; f.ember = 0; this.game.log("The campfire's embers have gone cold. Someone will have to drill for fire again.", "bad"); this.onFire("out"); } }
+    }
+    this.fireLit = f.stage === "lit";
+  }
+  /** a free person looks after the fire if it needs it: lay it, put kindling or sticks on, or drill for fire */
+  private fireChore(u: Unit) {
+    const f = this.fire!, b = this.fireSpot;
+    if (!b || !this.inWindow(u) || u.carry) return false;
+    const other = (c: Unit["chore"]) => this.units.some((o) => o !== u && o.chore === c);
+    let chore: Unit["chore"];
+    const pile = Math.floor(this.game.s.r.sticks);
+    if (f.stage === "lay") chore = other("lay") ? undefined : "lay";
+    else if (f.stage === "cold") {
+      // relight in the evening or on a cold day (the first fire straight away), with kindling on it first
+      const want = !f.litAt || this.fireWanted || (this.env ? this.env.timeOfDay > this.env.sunset - 2 / 24 : true);
+      if (!want || other("light") || other("feed")) chore = undefined;
+      else if (f.kg < KINDLING * STICK_KG) chore = pile >= 1 ? "feed" : undefined;
+      else chore = "light";
+    } else if (pile >= 1 && !other("feed")) {
+      const left = f.stage === "embers" ? 0 : f.kg / (this.fireRate || BANK_KGH);
+      if (left < FEED_BELOW_H) chore = "feed";
+    }
+    if (!chore) return false;
+    u.chore = chore;
+    const a = this.game.random() * Math.PI * 2;
+    this.walk(u, b.x + 0.5 + Math.cos(a) * 0.9, b.y + 0.9 + Math.sin(a) * 0.45, "chore");
+    if (!u.path.length) u.state = "chore";
+    return true;
+  }
+  private choreStep(u: Unit, dt: number) {
+    const f = this.fire, b = this.fireSpot, g = this.game;
+    const done = () => { u.chore = undefined; u.state = "idle"; u.timer = -1; };
+    if (!f || !b) { done(); return; }
+    if (u.chore === "lay") {
+      if (f.stage !== "lay") { done(); return; }
+      f.work += dt;
+      if (f.work < LAY_MIN) return;
+      f.stage = "cold"; f.work = 0; f.kg = FIRE_COST.sticks * STICK_KG; // the kindling and the first armful of fuel
+      g.gainXP(XP.layFire); this.popup(b.x + 0.5, b.y - 0.6, `Fire laid · +${XP.layFire} XP`, "#e9a23b");
+      g.log(`${u.name} laid a ring of ${FIRE_COST.stones} stones and stacked the kindling. Now for fire.`);
+      this.onFire("laid");
+      done(); return;
+    }
+    if (u.chore === "feed") {
+      u.timer += dt;
+      if (u.timer < 2) return;
+      // an armful at most, enough to lay kindling on a cold hearth, or to see the fire through the next few hours
+      const want = f.stage === "cold" ? Math.ceil((KINDLING * STICK_KG - f.kg) / STICK_KG) : Math.ceil(((this.fireWanted ? BURN_KGH : BANK_KGH) * 3 - f.kg) / STICK_KG);
+      const n = this.fireSticks(Math.max(1, Math.min(FEED_STICKS, want)));
+      if (n) {
+        f.kg += n * STICK_KG; if (f.stage === "embers") f.stage = "lit";
+        g.gainXP(n * XP.feedStick); this.popup(b.x + 0.5, b.y - 0.6, `${n} sticks on the fire · +${n * XP.feedStick} XP`, "#e9a23b");
+        this.onFire("fed");
+      }
+      done(); return;
+    }
+    if (u.chore === "light") {
+      if (f.stage !== "cold" || f.kg < KINDLING * STICK_KG) { done(); return; }
+      if (!f.need) f.need = DRILL_MIN[0] + g.random() * (DRILL_MIN[1] - DRILL_MIN[0]);
+      f.work += dt;
+      if (f.work < f.need) return;
+      f.work = 0; f.need = undefined; f.tries++;
+      const e = this.env, p = e ? drillChance(e.weather, e.intensity, e.wind) : 0.6;
+      if (g.random() < p) {
+        f.stage = "lit"; this.burnLog(KINDLING * STICK_KG); f.kg = Math.max(f.kg, 0.5);
+        const first = !f.litAt; f.litAt ??= g.s.t;
+        g.gainXP(XP.drillTry + XP.fireLit); this.popup(b.x + 0.5, b.y - 0.8, `Fire! · +${XP.drillTry + XP.fireLit} XP`, "#ffb347");
+        g.log(first ? `${u.name} drilled an ember into the tinder and blew it into flame${f.tries > 1 ? ` on try ${f.tries}` : ""}. The first fire burns by the pile.` : `${u.name} got the campfire going again.`, "good");
+        this.onFire("lit"); this.fireLit = true;
+        done();
+      } else {
+        g.gainXP(XP.drillTry); this.popup(b.x + 0.5, b.y - 0.6, `No ember${e && (e.weather === "rain" || e.weather === "storm" || e.weather === "snow") ? " (too wet)" : e && e.wind > 8 ? " (too windy)" : ""} · +${XP.drillTry} XP`, "#d9c7a0");
+        this.onFire("fail");
+        // keep at it, unless it's time for bed
+        if (this.night) done();
+      }
+    }
+  }
+  /** the first to bed puts the night's wood on: enough to burn till morning, if the pile has it */
+  private nightWood(u: Unit) {
+    const f = this.fire!, b = this.fireSpot;
+    if (!b || (f.stage !== "lit" && f.stage !== "embers")) return;
+    const need = Math.ceil((this.hoursToWake() * BURN_KGH - f.kg) / STICK_KG);
+    if (need < 3) return;
+    const n = this.fireSticks(need);
+    if (!n) return;
+    f.kg += n * STICK_KG; if (f.stage === "embers") f.stage = "lit";
+    this.game.gainXP(n * XP.feedStick); this.popup(b.x + 0.5, b.y - 0.6, `${n} sticks for the night · +${n * XP.feedStick} XP`, "#e9a23b");
+    if (n < need) this.game.log(`${u.name} put the last ${n} sticks on the fire for the night: not enough to last till morning.`, "bad");
+    this.onFire("fed");
+  }
+  /** a night on the cold ground without a fire leaves people stiff; moving about, and a fire, work it off */
+  private stiffen(u: Unit, dt: number, asleep: boolean, air: number) {
+    const b = this.fireLit ? this.fireSpot : undefined, near = !!b && Math.hypot(u.x - b.x - 0.5, u.y - b.y - 0.5) <= WARM_TILES;
+    if (asleep) { if (!near) { const s = stiffFrom(air); if (s > (u.stiff ?? 0)) u.stiff = s; } return; }
+    if (!u.stiff) return;
+    u.stiff = Math.max(0, u.stiff - dt / (near ? STIFF_FIRE_MIN : STIFF_WEAR_H * 60));
+    if (u.stiff <= 0) u.stiff = undefined;
   }
 
   // ---------- simulation ----------
@@ -1429,6 +1607,7 @@ export class World {
   tick(dt: number) {
     if (this.surface === "moon") { const d = Math.floor(this.game.s.t / DAY); if (d !== this.suitDay) { this.suitDay = d; this.wearSuits(); } }
     if (this.surface === "earth") { this.updateMud(dt); this.updateWater(dt); this.updateFields(dt); this.updateWear(dt); this.updateFire(); this.updateLightning(); this.seasonWood(dt); this.heatGlass(dt); this.meltIce(dt); this.drawReservoir(dt); this.updatePower(dt); this.updateMachines(dt); this.updateMines(dt); }
+    if (EMPTY && this.surface === "earth") this.updateCampfire(dt);
     this.updateDisease(dt);
     if (this.surface === "earth") this.updateAir(dt);
     // v0.94: street lamps burn from dusk to dawn; gas lamps on the gas in store
@@ -1514,6 +1693,7 @@ export class World {
     let hurt = 0, cause = "";
     u.ailing = undefined;
     if (CLASSIC) u.warm = 1; // v0.329: Classic has no cold
+    if (EMPTY && this.surface === "earth") this.stiffen(u, dt, asleep, air);
     else if (this.surface === "earth") {
       const c = this.camp, e = this.env;
       const byFire = this.fireLit && (asleep || Math.hypot(u.x - c.x - 1, u.y - c.y - 1) < 9), roofed = asleep && hasBed;
@@ -1569,8 +1749,10 @@ export class World {
     if (!mustRest || u.then === "sleep") return;
     if (u.state === "walk" && u.then === "deliver") return; // finish the trip first
     if (u.carry) this.deliver(u);
-    u.node = undefined; u.waiting = undefined;
+    u.node = undefined; u.waiting = undefined; u.chore = undefined; // the fire waits till morning
     if (u.haulFrom) u.haulFrom = undefined;
+    const fb = EMPTY && this.fire && this.fire.stage !== "lay" ? this.buildings.find((b) => b.uid === this.fire!.uid) : undefined;
+    if (fb) { const a = this.game.random() * Math.PI * 2, r = 1.1 + this.game.random() * 0.7; this.walk(u, fb.x + 0.5 + Math.cos(a) * r, fb.y + 0.9 + Math.sin(a) * r * 0.6, "sleep"); return; } // restart #6: everyone sleeps round the fire
     const home = this.homeFor(u), c = this.center(home), size = BUILDING[home.kind].size;
     this.walk(u, c.x + (this.game.random() - 0.5) * size * 0.6, c.y + size / 2 + 0.05, "sleep");
   }
@@ -3715,7 +3897,7 @@ export class World {
   private move(u: Unit, dt: number) {
     const base = WALK_SPEED * dt * (this.surface === "moon" ? 0.8 * (u.job === "moonhauler" && this.roving ? ROVER_SPEED : 1) : this.cartSpeed(u));
     let left = u.vehicle ? WALK_SPEED * dt * (this.vehicleSpeed(u) / WALK_MS) : base * this.groundSpeed(Math.floor(u.x), Math.floor(u.y));
-    if (this.origin && !u.vehicle && u.path.length) left = this.realPace(u.x, u.y, u.path[0][0], u.path[0][1]) * dt * this.groundSpeed(Math.floor(u.x), Math.floor(u.y)) * (u.carry ? 0.9 : 1);
+    if (this.origin && !u.vehicle && u.path.length) left = this.realPace(u.x, u.y, u.path[0][0], u.path[0][1]) * dt * this.groundSpeed(Math.floor(u.x), Math.floor(u.y)) * (u.carry ? 0.9 : 1) * limber(u.stiff);
     while (left > 0 && u.path.length) {
       const [tx, ty] = u.path[0];
       const dx = tx - u.x, dy = ty - u.y, d = Math.hypot(dx, dy);
@@ -3758,6 +3940,8 @@ export class World {
   private pickNode(u: Unit, job: Job): ResourceNode | undefined {
     if (u.orderNode) {
       const n = this.nodeById.get(u.orderNode);
+      // restart #6: nobody sets off into the dark, only to spots inside the firelight
+      if (n && this.canHarvest(n) && this.dark && !this.inLight(n.x + 0.5, n.y + 0.5)) { this.popup(u.x, u.y - 1.1, "Too dark", "#e2675c"); this.setJob(u, null); return undefined; }
       if (n && this.canHarvest(n)) return n;
       u.orderNode = undefined;
     }
@@ -3866,17 +4050,22 @@ export class World {
           if (u.then === "deliver") {
             const self = u.carry?.hauled && !!(u.job && JOB[u.job].stations); this.deliver(u); u.state = "idle"; u.timer = self ? 0 : -(1 + this.game.random() * 2);
             if (u.once) { this.setJob(u, null); u.timer = -1; } // v0.180: one trip done: free again
+            if (!u.job && this.fire) this.fireChore(u); // restart #6: back at the pile, they see to the fire first if it needs it
             // a train runs back down the line empty
             if (u.railBack?.length) { u.path = u.railBack; u.railBack = undefined; u.state = "walk"; u.then = "idle"; }
           }
           else if (u.then === "idle" && u.vehicle && VEHICLE[u.vehicle]?.rail) { u.vehicle = undefined; u.shed = undefined; u.state = "idle"; u.timer = -1; }
           else if (u.then === "pickup") this.pickup(u);
           else if (u.then === "idle") { u.state = "idle"; u.timer = -(1 + this.game.random() * 3); }
-          else u.state = u.then;
+          else { u.state = u.then; if (u.then === "sleep" && this.fire) this.nightWood(u); }
         }
         return;
 
       case "hold":
+        return;
+
+      case "chore":
+        this.choreStep(u, dt * tired * limber(u.stiff));
         return;
 
       case "repair": { // a builder mending a building
@@ -3904,7 +4093,7 @@ export class World {
       case "work": { // field worker at a node
         const n = u.node ? this.nodeById.get(u.node) : undefined;
         if (!job || !n || !this.canHarvest(n)) { u.state = "idle"; u.node = undefined; return; }
-        if (this.origin && EMPTY) { this.gatherAt(u, n, dt * tired * Math.max(0.5, outdoors)); return; }
+        if (this.origin && EMPTY) { this.gatherAt(u, n, dt * tired * Math.max(0.5, outdoors) * limber(u.stiff)); return; }
         u.timer += dt * eff * outdoors * tired * (n.type === "tree" && this.surface === "earth" ? this.chopOf(n) : n.type === "oil" ? this.oilFlow(n) * rigSpeed(this.rigHas, this.rigPowered) : 1);
         if (u.timer >= WORK_TIME) {
           this.accident(u, job, WORK_TIME / Math.max(0.2, eff * outdoors * tired));
@@ -4093,6 +4282,7 @@ export class World {
       case "idle": {
         u.timer += dt;
         if (u.timer < 0) return;
+        if (!job && this.fire && this.fireChore(u)) return;
         if (!job) { if (u.timer > 3) this.wander(u); return; }
         if (job.hauls) {
           const b = this.pickPile(u);

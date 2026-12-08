@@ -676,7 +676,7 @@ const CROP_RIPE: Record<string, [number, number, number]> = {
   emmer: [215, 180, 70], barley: [220, 200, 110], rye: [190, 170, 100], pea: [150, 140, 70], rice: [210, 190, 120], millet: [215, 175, 95], fingermillet: [150, 95, 60],
   sorghum: [170, 70, 45], maize: [200, 175, 95], bean: [130, 120, 60], potato: [95, 120, 55], quinoa: [150, 60, 110], manioc: [80, 130, 60], sugarcane: [170, 180, 90], sugarbeet: [85, 140, 60],
 };
-export function drawBuilding(c: C, kind: string, x: number, y: number, size: number, t: number, busy: boolean, extra: { stock?: number; /** v0.98: the woodpile: kilos, water share, under a shed */ wood?: { kg: number; m: number; shed: boolean }; /** v0.100: the colour of fired pots here */ pot?: string; /** v0.108: a heated glasshouse glows */ glow?: boolean; /** v0.109: the yakhchāl's cone */ cone?: boolean; rocketReady?: boolean; spin?: number; /** a computer's switching parts */ sw?: string; field?: { stage: string; grown: number; weeds: number; crop?: string; salt?: number; stooks?: number; last?: string; scare?: boolean; birds?: boolean } }) {
+export function drawBuilding(c: C, kind: string, x: number, y: number, size: number, t: number, busy: boolean, extra: { /** restart #6: the campfire's state and kg of wood on it */ fire?: { stage: string; kg: number }; stock?: number; /** v0.98: the woodpile: kilos, water share, under a shed */ wood?: { kg: number; m: number; shed: boolean }; /** v0.100: the colour of fired pots here */ pot?: string; /** v0.108: a heated glasshouse glows */ glow?: boolean; /** v0.109: the yakhchāl's cone */ cone?: boolean; rocketReady?: boolean; spin?: number; /** a computer's switching parts */ sw?: string; field?: { stage: string; grown: number; weeds: number; crop?: string; salt?: number; stooks?: number; last?: string; scare?: boolean; birds?: boolean } }) {
   const w = size * T, cx = x + w / 2, by = y + w; // bottom
   switch (kind) {
     case "camp": {
@@ -737,6 +737,22 @@ export function drawBuilding(c: C, kind: string, x: number, y: number, size: num
       c.fillStyle = "rgba(0,0,0,.25)"; c.beginPath(); c.ellipse(cx, by - 4, 8, 2, 0, 0, 7); c.fill(); // the sleeping hollow
       return;
     case "campfire": {
+      const fs = extra.fire;
+      if (fs && fs.stage !== "lit") {
+        // restart #6: a ring of stones round kindling (laid or cold), charcoal, or a bed of embers
+        shadow(c, cx, by - 7, 13, 4);
+        if (fs.stage === "embers") { const g = c.createRadialGradient(cx, by - 9, 0, cx, by - 9, 16); g.addColorStop(0, `rgba(255,110,40,${0.35 + Math.sin(t * 2) * 0.08})`); g.addColorStop(1, "rgba(255,110,40,0)"); c.fillStyle = g; c.fillRect(cx - 16, by - 25, 32, 32); }
+        c.fillStyle = fs.stage === "lay" ? "#6b5a44" : "#2e2824"; c.beginPath(); c.ellipse(cx, by - 8.5, 7.5, 3.4, 0, 0, 7); c.fill(); // bare earth, or ash
+        for (let i = 0; i < 8; i++) { const a = (i / 8) * 6.283; circle(c, cx + Math.cos(a) * 10, by - 9 + Math.sin(a) * 5, 3, "#77777c"); circle(c, cx + Math.cos(a) * 10 - 0.8, by - 10 + Math.sin(a) * 5, 1.4, "#9a9aa0"); }
+        if (fs.kg > 0.1 || fs.stage === "lay") { // a little tepee of kindling
+          c.strokeStyle = "#7a5634"; c.lineWidth = 1.6; c.lineCap = "round";
+          for (let i = 0; i < 6; i++) { const a = (i / 6) * 6.283; c.beginPath(); c.moveTo(cx + Math.cos(a) * 5, by - 8 + Math.sin(a) * 2); c.lineTo(cx + Math.cos(a) * 0.8, by - 17); c.stroke(); }
+        }
+        if (fs.stage === "embers") for (let i = 0; i < 5; i++) circle(c, cx - 4 + i * 2, by - 8.5 + ((i * 7) % 3) * 0.6, 1.2, `rgba(255,${120 + ((i * 40) % 80)},40,${0.6 + Math.sin(t * 3 + i) * 0.3})`);
+        else if (fs.stage === "cold") for (let i = 0; i < 4; i++) circle(c, cx - 3 + i * 2, by - 8.2, 1.1, "#1a1614"); // charcoal
+        return;
+      }
+      const big = fs ? Math.max(0.6, Math.min(1.3, 0.6 + fs.kg / 8)) : 1; // a well-fed fire stands taller
       const g = c.createRadialGradient(cx, by - 10, 0, cx, by - 10, 46);
       g.addColorStop(0, "rgba(255,170,60,.35)"); g.addColorStop(1, "rgba(255,170,60,0)");
       c.fillStyle = g; c.fillRect(cx - 46, by - 56, 92, 92);
@@ -746,7 +762,7 @@ export function drawBuilding(c: C, kind: string, x: number, y: number, size: num
       c.strokeStyle = "#4a3220"; c.beginPath(); c.moveTo(cx - 8, by - 6); c.lineTo(cx + 7, by - 11); c.moveTo(cx - 7, by - 11); c.lineTo(cx + 8, by - 6); c.stroke();
       c.fillStyle = `rgba(255,${120 + Math.sin(t * 6) * 40},40,.9)`; c.beginPath(); c.ellipse(cx, by - 8.5, 5, 2.2, 0, 0, 7); c.fill();
       for (let i = 0; i < 3; i++) {
-        const h = 12 + Math.sin(t * 9 + i * 2) * 4;
+        const h = (12 + Math.sin(t * 9 + i * 2) * 4) * big;
         c.fillStyle = i === 1 ? "#ffd27a" : "#e9733b";
         c.beginPath(); c.moveTo(cx - 6 + i * 4, by - 8); c.quadraticCurveTo(cx - 4 + i * 4, by - 8 - h, cx - 2 + i * 4 + Math.sin(t * 7 + i), by - 10 - h); c.quadraticCurveTo(cx + i * 4, by - 8 - h / 2, cx + 2 + i * 4, by - 8); c.fill();
       }
