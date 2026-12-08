@@ -1,3 +1,4 @@
+import { xpToNext } from "../world/gather";
 import { CLASSIC, EMPTY } from "../core/mode";
 // The economy: stockpile, levels, techs, time and Earth's health.
 // Production happens in the world (people walking and working); this file has no DOM.
@@ -350,17 +351,16 @@ export class Game {
 
   /** experience the next level takes: at a slow pace the curve also climbs more steeply, so each newcomer
    *  takes a little longer than the one before, all the way up */
-  xpFor(level: number) { return this.pace < 1 ? Math.round(xpNeed(level) * Math.pow(level, 0.35)) : xpNeed(level); }
+  xpFor(level: number) { if (EMPTY) return xpToNext(level); return this.pace < 1 ? Math.round(xpNeed(level) * Math.pow(level, 0.35)) : xpNeed(level); }
   /** work speed against the original pace (1 in tests and old saves) */
   get pace() { return this.s.pace ?? 1; }
   gainXP(n: number) {
-    if (EMPTY) return; // 2026-12-07 restart: XP and levels come back with plan item #5
     // a slower pace slows levelling twice: less is made, and each thing made counts for less
-    this.s.xp += n * Math.sqrt(this.pace);
+    this.s.xp += n * (EMPTY ? 1 : Math.sqrt(this.pace)); // restart: the XP table is tuned on real game time already
     while (this.s.xp >= this.xpFor(this.s.level)) {
       this.s.xp -= this.xpFor(this.s.level);
       this.s.level++;
-      this.log(`Level ${this.s.level}. Someone new walks into camp. ${this.workers} worker${this.workers > 1 ? "s" : ""} now.`, "hi");
+      this.log(EMPTY ? `Level ${this.s.level}. Someone new is walking in from the wild: ${this.workers} people now.` : `Level ${this.s.level}. Someone new walks into camp. ${this.workers} worker${this.workers > 1 ? "s" : ""} now.`, "hi");
       this.onLevel();
     }
   }

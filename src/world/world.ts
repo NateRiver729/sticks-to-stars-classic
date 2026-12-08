@@ -1,7 +1,7 @@
 import { CLASSIC, EMPTY } from "../core/mode";
 import { earth } from "./earth";
 import { groundPatch, nearestDry, type GroundPatch, type Origin } from "./ground";
-import { LOAD_OF, PICK_MIN, SPOT_STOCK, FLAT_TILES, tobler, groundDrag } from "./gather";
+import { LOAD_OF, PICK_MIN, SPOT_STOCK, FLAT_TILES, tobler, groundDrag, XP } from "./gather";
 import { originOf } from "../core/calendar";
 import { CLASSIC_NODES } from "../data/classic";
 // A living surface (Earth or the Moon): map, buildings and the people walking around in it.
@@ -517,6 +517,7 @@ export class World {
         const take = Math.min(Math.floor(n.amount), LOAD_OF[n.type]);
         n.amount -= take;
         u.carry = { res: NODE_KIND[n.type].gives, amt: take };
+        if (EMPTY) this.game.gainXP(n.type === "rock" ? XP.pickStones : XP.pickSticks);
         u.away = Math.hypot(n.x + 0.5 - u.x, n.y + 0.5 - u.y) / FLAT_TILES + Math.max(0, PICK_MIN[n.type] - (u.state === "work" ? u.timer : 0));
       }
       u.node = undefined; u.path = []; u.state = "hold"; u.then = "idle"; u.timer = 0;
@@ -539,6 +540,7 @@ export class World {
     }
     if (Math.abs(tx - u.x) > 0.01) u.facing = tx > u.x ? 1 : -1;
     u.x += ((tx - u.x) / d) * step; u.y += ((ty - u.y) / d) * step;
+    this.walked(u, step);
     if (this.inWindow(u, 2)) {
       if (u.carry) this.walk(u, tx, ty, "deliver"); else { u.state = "idle"; u.timer = 0; }
       if (u.carry && u.path.length) u.state = "walk";
@@ -554,6 +556,8 @@ export class World {
     if (n.amount < n.max) this.taken.set(`${n.x + this.ox},${n.y + this.oy}`, [n.amount, this.game.s.t]);
     u.carry = { res, amt: take };
     u.node = undefined;
+    const xp = n.type === "rock" ? XP.pickStones : XP.pickSticks;
+    this.game.gainXP(xp); this.popup(u.x, u.y - 1.1, `+${xp} XP`, "#9fd36a");
     const c = this.center(this.buildings[0]);
     this.walk(u, c.x + (this.game.random() - 0.5) * 1.6, c.y + 1.1 + this.game.random() * 0.3, "deliver");
   }
@@ -566,6 +570,12 @@ export class World {
     const snow = this.tint?.[i] === 4 || (this.env?.season === 3 && this.env.meanC < 0); // snow cover: the snowy ground, or a freezing winter
     // past about 45% people scramble, zigzag or go round: never slower than a slow climb
     return (FLAT_TILES * Math.max(0.15, tobler(slope) / tobler(0))) / groundDrag(this.tiles[i] ?? 2, snow);
+  }
+  /** restart #5: 1 XP for every 100 m walked */
+  private walkedTiles = new Map<number, number>();
+  private walked(u: Unit, tiles: number) {
+    const w = (this.walkedTiles.get(u.id) ?? 0) + tiles, per = 100 / 10;
+    if (w >= per) { this.game.gainXP(Math.floor(w / per) * XP.per100m); this.walkedTiles.set(u.id, w % per); } else this.walkedTiles.set(u.id, w);
   }
   inWindow(u: { x: number; y: number }, m = 0) { return u.x >= m && u.y >= m && u.x < this.w - m && u.y < this.h - m; }
   private nextNodeId() { let m = 0; for (const n of this.nodes) if (n.id > m) m = n.id; return m + 1; }
@@ -696,7 +706,7 @@ export class World {
     this.lastTile.set(u.id, t);
     // seeing new land is worth a little: the unknown pulls you out of camp
     const n = this.reveal(u.x, u.y, this.sightOf(u));
-    if (n && this.surface === "earth" && !EMPTY) this.game.gainXP(n * 0.03);
+    if (n && this.surface === "earth") this.game.gainXP(EMPTY ? n * (XP.perHectareSeen / 100) : n * 0.03); // restart: 1 XP a hectare of new land
   }
   private packSeen() {
     const b = new Uint8Array(Math.ceil(this.seen.length / 8));
@@ -743,13 +753,13 @@ export class World {
       for (let k = 0; k < 12; k++) {
         // their own dice, so a newcomer's road in doesn't change anything else that happens
         const h = Math.sin((this.peopleEver * 13 + k) * 12.9898 + this.seed) * 43758.5453, r1 = h - Math.floor(h), h2 = Math.sin((this.peopleEver * 7 + k) * 78.233 + this.seed) * 12543.13, r2 = h2 - Math.floor(h2);
-        const a = r1 * Math.PI * 2, d = 9 + r2 * 3;
+        const a = r1 * Math.PI * 2, d = EMPTY && this.origin ? 34 + r2 * 8 : 9 + r2 * 3; // restart #5: from the edge of the land you can see
         const x = Math.floor(hx + Math.cos(a) * d), y = Math.floor(hy + Math.sin(a) * d);
         if (x > 0 && y > 0 && x < this.w - 1 && y < this.h - 1 && this.tiles[y * this.w + x] !== Tile.Water && !this.blocks(y * this.w + x)) { sx = x + 0.5; sy = y + 0.5; break; }
       }
       const u = this.newUnit(this.nameFor(this.peopleEver++), sx, sy);
       this.units.push(u);
-      if (sx !== hx && false) {
+      if (sx !== hx && EMPTY && this.origin) {
         this.walk(u, hx, hy, "idle");
         // no way home from there (across water, say): they turn up at camp after all
         if (!u.path.length) { u.x = hx; u.y = hy; u.state = "idle"; u.then = "idle"; }
@@ -3710,6 +3720,7 @@ export class World {
       const [tx, ty] = u.path[0];
       const dx = tx - u.x, dy = ty - u.y, d = Math.hypot(dx, dy);
       if (Math.abs(dx) > 0.01) u.facing = dx > 0 ? 1 : -1;
+      if (EMPTY && this.origin) this.walked(u, Math.min(d, left));
       if (d <= left) {
         u.x = tx; u.y = ty; u.path.shift(); left -= d;
         // feet wear paths into the ground where people walk most
@@ -3732,14 +3743,14 @@ export class World {
     const got = this.game.add(u.carry.res, u.carry.amt, !!u.carry.hauled, u.carry.grade);
     // oil comes up with gas dissolved in it: saved once there are separators and pipelines, flared before
     if (u.carry.res === "oil" && !u.carry.hauled) { const gas = got * GAS_OIL_RATIO; if (this.game.has("natural_gas")) this.track("gas", this.game.add("gas", gas)); else this.flared += gas; }
-    if (!u.carry.hauled) { this.track(u.carry.res, got); this.game.gainXP(got * 0.2); this.onDeliver(u, u.carry.res); }
+    if (!u.carry.hauled) { this.track(u.carry.res, got); this.game.gainXP(EMPTY ? XP.home : got * 0.2); this.onDeliver(u, u.carry.res); }
     if (u.carry.hides) this.track("hides", this.game.add("hides", u.carry.hides));
     if (u.carry.bone) this.track("bone", this.game.add("bone", u.carry.bone));
     // v0.264: in summer woodcutters lop leafy branches too, dried in bundles for the herd's winter
     if (u.carry.res === "wood" && !u.carry.hauled && u.job === "woodcutter" && this.game.has("leaf_fodder") && (this.env?.growth ?? 0) >= 0.5) this.track("leafhay", this.game.add("leafhay", got * LEAF_PER_WOOD));
     if (got + 0.01 < u.carry.amt && u.carry.res === "slag" as ResourceId) { /* slag that doesn't fit is dumped */ }
     else if (got + 0.01 < u.carry.amt) this.popup(u.x, u.y - 0.9, `Storage full: ${u.carry.res}`, "#e2675c");
-    else this.popup(u.x, u.y - 0.9, `+${fmtAmt(got)} ${u.carry.res}`, "#e9a23b");
+    else this.popup(u.x, u.y - 0.9, `+${fmtAmt(got)} ${u.carry.res}${EMPTY && !u.carry.hauled ? ` · +${XP.home} XP` : ""}`, "#e9a23b");
     u.carry = undefined;
     u.haulFrom = undefined;
   }

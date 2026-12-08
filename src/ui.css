@@ -1048,7 +1048,7 @@ body.classic .brand h1::after { content: "CLASSIC"; margin-left: 8px; font-size:
 .qt-mode button { padding: 4px 11px; }
 
 /* 2026-12-07 restart: no eras, levels, industry or supplies yet, so their top-bar readouts wait */
-body.empty .stat:has(#band), body.empty .stat:has(#lvl), body.empty .stat:has(#healthk), body.empty .stat.outlook { display: none; }
+body.empty .stat:has(#band), body.empty .stat:has(#healthk), body.empty .stat.outlook { display: none; }
 /* 2026-12-07 restart: while the real Earth's data loads */
 .earth-loading { position: fixed; inset: 0; display: grid; place-items: center; background: #0b0e16; color: #e8a33c; font: 600 18px var(--mono, monospace); letter-spacing: .12em; z-index: 9999; }
 

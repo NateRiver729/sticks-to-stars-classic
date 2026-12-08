@@ -540,7 +540,7 @@ function listen() {
   const idle = colony.earth.idleWorkers + (colony.moon?.idleWorkers ?? 0);
   const now = { level: s.level, techs: Object.keys(s.techs).length, builds: Object.values(s.builds).reduce((a, b) => a + b, 0), launched: s.nextMission, flown: Object.values(s.flown).reduce((a, b) => a + b, 0), era: game.era, idle, failed: s.failed ?? 0, quakes: s.quakes ?? 0, strikes: s.strikes ?? 0 };
   if (heard.level) {
-    if (now.level > heard.level) { sfx("level"); stinger("worker"); celebrate(`Level ${now.level}`, "Someone new walks into camp", "gold"); }
+    if (now.level > heard.level) { sfx("level"); stinger("worker"); celebrate(`Level ${now.level}`, EMPTY ? `${colony.earth.units[colony.earth.units.length - 1]?.name ?? "Someone"} walks in from the wild` : "Someone new walks into camp", "gold"); }
     else if (now.techs > heard.techs) { sfx("research"); stinger("discovery"); }
     if (now.launched > heard.launched) sfx("launch");
     if (now.quakes > heard.quakes) { sfx("thunder", 1); setTimeout(() => sfx("demolish"), 600); setTimeout(() => sfx("thunder", 0.6), 1400); }

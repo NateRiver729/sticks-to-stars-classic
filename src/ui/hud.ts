@@ -1,4 +1,4 @@
-import { LOAD_OF } from "../world/gather";
+import { LOAD_OF, XP } from "../world/gather";
 import { CLASSIC, EMPTY } from "../core/mode";
 // The interface over the surface views, built on dockable panels:
 //   Colony (stock, people, build), Selection, Tracker, Build queue, Chronicle, Notifications, Encyclopedia,
@@ -405,8 +405,9 @@ export class Hud {
     const w = this.w, g = this.g, s = g.s;
     $("band").textContent = ERAS[g.era].name;
     $("lvl").textContent = `Level ${s.level}`;
+    if (EMPTY) $("lvl").parentElement!.dataset.tip = `text:Level ${s.level}: ${Math.floor(s.xp)} of ${this.g.xpFor(s.level)} XP. A new person walks in at every level, and each level needs half as much again. XP: pick up an armful of sticks +${XP.pickSticks}, a few stones +${XP.pickStones}, bring a load home +${XP.home}, walk 100 m +${XP.per100m}, see a hectare of new land +${XP.perHectareSeen}.`;
     $("xpbar").style.width = ((100 * s.xp) / this.g.xpFor(s.level)).toFixed(1) + "%";
-    $("pop").textContent = `${g.population} / ${g.housing} beds`;
+    $("pop").textContent = EMPTY ? `${g.population}` : `${g.population} / ${g.housing} beds`; // restart: no beds until shelter (#7)
     $("healthk").textContent = `Earth ${s.health.toFixed(0)}%`;
     const hb = $("healthbar");
     hb.style.width = s.health + "%";
@@ -464,7 +465,7 @@ export class Hud {
     if (cold) warn.push(`${cold} ${cold === 1 ? "person is" : "people are"} freezing. Keep firewood in stock and build shelter.`);
     const hurt = w.workers.filter((u) => (u.injured ?? 0) > 0).length;
     if (hurt) warn.push(`${hurt} hurt and resting.`);
-    if (g.population > g.housing) warn.push(`Not enough beds: ${g.population} people, ${g.housing} beds.`);
+    if (g.population > g.housing && !EMPTY) warn.push(`Not enough beds: ${g.population} people, ${g.housing} beds.`);
     if (this.w.surface === "earth" && this.w.mud > 0.5) warn.push("The ground is muddy: people are slower off the roads.");
     if (w.surface === "earth" && w.pollution > 0.05) warn.push(`Industry is hurting Earth (-${(w.pollution * POLLUTION_DAMAGE * 60).toFixed(2)}%/h, it heals ${(EARTH_RECOVERY * 60).toFixed(1)}%/h).`);
     if (w.surface === "earth" && w.riverIce >= ICE.wheelStop) warn.push(`The river is frozen: ${w.riverIce.toFixed(0)} cm of ice${w.riverIce >= ICE.foot ? `, strong enough for ${iceBears(w.riverIce)}: people walk across` : ", too thin to walk on"}. Water wheels stand still and boats are iced in.`);
@@ -507,7 +508,7 @@ export class Hud {
     }
     const rate = this.xpSeen!.rate, mins = rate > 1e-6 ? (need - have) / rate : Infinity;
     const eta = !isFinite(mins) ? "bring loads home to earn it" : mins < 90 ? `~${Math.max(1, Math.round(mins))} min` : mins < 2880 ? `~${Math.round(mins / 60)} h` : `~${Math.round(mins / 1440)} days`;
-    const beds = g.population >= g.housing ? `<span class="nb-warn">no free bed: they'll sleep cold</span>` : "";
+    const beds = !EMPTY && g.population >= g.housing ? `<span class="nb-warn">no free bed: they'll sleep cold</span>` : "";
     const key = `${Math.round(k * 200)}|${eta}|${beds ? 1 : 0}`;
     const el = $("nextband");
     if (el.dataset.key === key) return;
