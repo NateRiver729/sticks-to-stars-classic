@@ -305,7 +305,8 @@ export class Screens {
 
   private credits() {
     return `<div class="credits"><h3>Sticks to Stars</h3><p>Designed by Z. Built with Claude.</p>
-      <p>All music and sound is generated live in code with the Web Audio API: ${TRACKS.length} pieces across ${Object.keys(SITUATION_NAME).length} situations, 9 eras and 4 seasons.</p>
+      <p>The orchestra: recordings from the Musyng Kite soundfont, via gleitz/midi-js-soundfonts (CC BY-SA 3.0). The score is composed live as you play.</p>
+      <p>Sound effects and the older music are generated live in code with the Web Audio API: ${TRACKS.length} pieces across ${Object.keys(SITUATION_NAME).length} situations, 9 eras and 4 seasons.</p>
       <p>Fonts: Chakra Petch, IBM Plex Sans and IBM Plex Mono (SIL Open Font License).</p>
       <p>The Earth: heights from AWS Terrain Tiles (Mapzen; SRTM, GMTED2010, ETOPO1 and others), land cover and water from ESA WorldCover 2021 (© ESA WorldCover project, CC BY 4.0), climate from NASA POWER (MERRA-2 monthly means). Detail below 10 km is generated.</p>
       <p>Made with Tauri, Vite and TypeScript.</p></div>`;

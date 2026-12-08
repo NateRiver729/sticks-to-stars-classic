@@ -1,13 +1,32 @@
 // Instruments made from Web Audio oscillators and noise. No audio files: everything is synthesized.
 // Each voice schedules itself at time t and cleans up after it ends.
+import { playSample, type SInst, type SampleOpts } from "./samples";
 
 export interface Out { ctx: AudioContext; dest: AudioNode; wet?: AudioNode; noise: AudioBuffer }
 
 export type Inst =
   | "pluck" | "flute" | "bell" | "piano" | "strings" | "brass" | "organ" | "epiano" | "lead" | "arp"
   | "pad" | "drone" | "bass" | "sub" | "choir" | "kalimba" | "marimba" | "harp" | "cello" | "glass"
-  | "panflute" | "shakuhachi" | "ney" | "koto" | "didgeridoo" | "jawharp" | "fiddle";
-export type Drum = "kick" | "snare" | "hat" | "shaker" | "handdrum" | "tom" | "timpani" | "rim" | "tick" | "clap" | "brush" | "anvil" | "chuff";
+  | "panflute" | "shakuhachi" | "ney" | "koto" | "didgeridoo" | "jawharp" | "fiddle" | "staccato";
+export type Drum = "kick" | "snare" | "hat" | "shaker" | "handdrum" | "tom" | "timpani" | "rim" | "tick" | "clap" | "brush" | "anvil" | "chuff" | "taiko";
+
+/** 2026-12-08 restart: synth instruments played by the recorded orchestra instead, when it has loaded */
+const ORCH: Partial<Record<Inst, [SInst, SampleOpts]>> = {
+  strings: ["strings", { gain: 0.42, attack: 0.35, wet: 0.55 }], pad: ["strings", { gain: 0.36, attack: 0.9, wet: 0.6 }],
+  choir: ["choir", { gain: 0.42, attack: 0.7, wet: 0.65 }], drone: ["cello", { gain: 0.3, attack: 1.2, wet: 0.5 }],
+  brass: ["horn", { gain: 0.55, attack: 0.09, wet: 0.5 }], lead: ["horn", { gain: 0.55, attack: 0.09, wet: 0.5 }],
+  organ: ["brass", { gain: 0.4, attack: 0.2, wet: 0.5 }],
+  cello: ["cello", { gain: 0.5, attack: 0.18, wet: 0.45 }], fiddle: ["strings", { gain: 0.4, attack: 0.1, wet: 0.45 }],
+  bass: ["contrabass", { gain: 0.55, attack: 0.08, wet: 0.3 }], sub: ["contrabass", { gain: 0.55, attack: 0.1, wet: 0.3 }],
+  staccato: ["strings", { gain: 0.3, attack: 0.02, release: 0.18, wet: 0.4 }],
+  harp: ["harp", { gain: 0.5, wet: 0.5 }], pluck: ["harp", { gain: 0.45, wet: 0.45 }], kalimba: ["harp", { gain: 0.4, wet: 0.5 }],
+  koto: ["harp", { gain: 0.45, wet: 0.45 }], bell: ["harp", { gain: 0.38, wet: 0.6 }], marimba: ["harp", { gain: 0.4, wet: 0.4 }], glass: ["harp", { gain: 0.3, wet: 0.7 }],
+  flute: ["flute", { gain: 0.45, attack: 0.08, wet: 0.5 }], panflute: ["flute", { gain: 0.45, attack: 0.06, wet: 0.5 }],
+  shakuhachi: ["flute", { gain: 0.45, attack: 0.12, wet: 0.55 }], ney: ["flute", { gain: 0.42, attack: 0.12, wet: 0.55 }],
+};
+let orchestra = false;
+/** play the music on recorded instruments (falls back to the synthesizer note by note until they load) */
+export function useOrchestra(on: boolean) { orchestra = on; }
 
 function env(g: GainNode, t: number, a: number, peak: number, dur: number, release = 0.08) {
   g.gain.setValueAtTime(0.0001, t);
@@ -29,6 +48,8 @@ function finish(o: Out, node: AudioNode, wet: number) {
 
 /** Play one note on an instrument. dur is the held length in seconds. */
 export function note(o: Out, inst: Inst, f: number, t: number, dur: number, vel = 1) {
+  const orch = orchestra ? ORCH[inst] : undefined;
+  if (orch && playSample(o, orch[0], f, t, dur, vel, orch[1])) return;
   const c = o.ctx;
   const g = c.createGain();
   const end = t + dur + 2.5;
@@ -200,6 +221,12 @@ export function note(o: Out, inst: Inst, f: number, t: number, dur: number, vel 
 }
 
 export function drum(o: Out, d: Drum, t: number, vel = 1) {
+  if (orchestra) {
+    // the big drums of film scores: taiko for the beat, real timpani rolls and hits
+    if ((d === "taiko" || d === "kick" || d === "handdrum") && playSample(o, "taiko", d === "handdrum" ? 147 : 98, t, 1.5, vel, { gain: 0.75, wet: 0.45 })) return;
+    if ((d === "timpani" || d === "tom") && playSample(o, "timpani", d === "tom" ? 98 : 73, t, 2, vel, { gain: 0.7, wet: 0.5 })) return;
+  }
+  if (d === "taiko") d = "tom";
   const c = o.ctx;
   const g = c.createGain();
   const noise = (dur: number, type: BiquadFilterType, f: number, q = 1, v = 0.3) => {

@@ -1,5 +1,8 @@
-// All sound is made in code with the Web Audio API: no audio files.
+// Sound is made in code with the Web Audio API; since the restart the music plays on recorded orchestra samples (audio/samples.ts).
 // Buses: effects, interface, music and ambience, each with its own volume, into a master bus.
+import { EPIC } from "./music";
+import { useOrchestra } from "./synth";
+import { loadOrchestra } from "./samples";
 import { settings, onSettings } from "../core/settings";
 import { Conductor, type MusicContext, type StingerKind, setMusicRegion } from "./music";
 import type { Out } from "./synth";
@@ -32,10 +35,12 @@ export function unlockAudio() {
   musicBus = ctx.createGain(); musicBus.connect(comp);
   ambBus = ctx.createGain(); ambBus.connect(comp);
   reverb = ctx.createConvolver();
-  const len = ctx.sampleRate * 2.8, ir = ctx.createBuffer(2, len, ctx.sampleRate);
-  for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2); }
+  // 2026-12-08 restart: a concert hall for the orchestra (longer, darker tail, a short pre-delay)
+  const len = ctx.sampleRate * (EPIC ? 3.6 : 2.8), ir = ctx.createBuffer(2, len, ctx.sampleRate), pre = EPIC ? Math.round(ctx.sampleRate * 0.025) : 0;
+  for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); let lp = 0; for (let i = pre; i < len; i++) { const x = Math.random() * 2 - 1; lp = EPIC ? lp + (x - lp) * (0.55 - 0.4 * (i / len)) : x; d[i] = lp * Math.pow(1 - i / len, EPIC ? 2.6 : 3.2); } }
   reverb.buffer = ir;
-  const wet = ctx.createGain(); wet.gain.value = 0.32; reverb.connect(wet); wet.connect(comp);
+  const wet = ctx.createGain(); wet.gain.value = EPIC ? 0.4 : 0.32; reverb.connect(wet); wet.connect(comp);
+  if (EPIC) { useOrchestra(true); void loadOrchestra(ctx); }
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
   const nd = noiseBuf.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
   applyVolumes(true);
