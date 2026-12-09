@@ -1,4 +1,6 @@
-import { checkQuests, type QuestCtx } from "../game/questbook";
+import { EMPTY } from "../core/mode";
+import { checkQuests, type QuestCtx, type QuestDef } from "../game/questbook";
+import { checkIdeas, type Idea } from "./ideas";
 // Everything you run: the economy, Earth, the Moon base and the space program.
 import { STICK_M, heatFactor } from "../science/firewood";
 import { MISSION, MISSIONS } from "../data/missions";
@@ -83,6 +85,8 @@ export class Colony {
   /** Keep the camp hearth burning when it's cold: sticks first, then wood. */
   private burnFuel(dt: number) {
     const g = this.game, air = this.earth.airC;
+    // 2026-12-07 restart #4: no fire yet (plan item #6): the sticks gathered just lie in their heap
+    if (EMPTY) { this.fuelUse = 0; this.game.fireLit = this.earth.fireLit; return; } // restart #6: the campfire keeps its own wood (world.ts)
     const people = this.earth.workers.length;
     // v0.51: a hearth banked with ash overnight, and houses that hold heat, burn less
     const thrift = (g.has("fire_keeping") ? 0.75 : 1) * (g.has("mudbrick") ? 0.9 : 1);
@@ -181,11 +185,17 @@ export class Colony {
     for (const w of [this.earth, this.moon]) if (w) for (const u of w.units) if (u.job) jobs[u.job] = (jobs[u.job] ?? 0) + 1;
     const parts = new Set<string>();
     for (const w of [this.earth, this.moon]) if (w) for (const b of w.buildings) if (b.machine) for (const [sl, o] of Object.entries(b.machine.parts)) parts.add(`${b.kind}:${sl}:${o}`);
-    return { g: this.game, jobs, kW: this.earth.powerTotals().avail, parts, explored: this.earth.explored };
+    return { g: this.game, jobs, kW: this.earth.powerTotals().avail, parts, explored: this.earth.explored, roofs: EMPTY ? this.earth.roofs : undefined };
   }
+  /** restart #10: a new idea came from what people did */
+  onIdea: (i: Idea) => void = () => {};
+  /** restart #9: a quest of the first chapter was finished */
+  onQuest: (q: QuestDef) => void = () => {};
   checkQuests() {
+    if (EMPTY) for (const i of checkIdeas(this.game)) { this.game.log(`A new idea: ${i.name}. ${i.does}`, "good"); this.onIdea(i); }
     const done = checkQuests(this.questCtx());
     if (!done.length) return done;
+    if (EMPTY) { for (const q of done) this.onQuest(q); return done; }
     // one short line, not a flood: the book itself has the details
     const total = Object.keys(this.game.s.quests ?? {}).length;
     this.game.log(`Quest book: ${done.length === 1 ? `"${done[0].title}" done` : `${done.length} more done`} (${total.toLocaleString("en-US")} so far, K to open).`, "good");

@@ -1,3 +1,4 @@
+import { EMPTY } from "../core/mode";
 // The encyclopedia: every resource, building, job, tech, mission, part, place on the map and world,
 // with links between them. It also answers "how do I make this?" and "what can I make with this?",
 // and gives the smart tooltips their text.
@@ -57,7 +58,7 @@ const TECH = Object.fromEntries(TECHS.map((t) => [t.id, t]));
 export interface Entry { kind: EntryKind; id: string; name: string; summary: string }
 
 /** One list of everything, for search and the index. */
-export const ENTRIES: Entry[] = [
+const ALL_ENTRIES: Entry[] = [
   ...RESOURCES.map((r) => ({ kind: "res" as const, id: r.id, name: r.name, summary: "Resource" })),
   ...BUILDINGS.filter((b) => b.max !== 0 || b.id === "camp").map((b) => ({ kind: "bld" as const, id: b.id, name: b.name, summary: b.description })),
   ...JOBS.map((j) => ({ kind: "job" as const, id: j.id, name: j.name, summary: j.verb })),
@@ -72,6 +73,8 @@ export const ENTRIES: Entry[] = [
   ...ROCKS.map((r) => ({ kind: "rock" as const, id: r.id, name: r.name, summary: `${KIND_NAME[r.kind]} rock. ${r.facts}` })),
   ...CROPS.map((c) => ({ kind: "crop" as const, id: c.id, name: c.name, summary: c.facts })),
 ];
+/** 2026-12-07 restart: with the content removed, the encyclopedia keeps only the real sky */
+export const ENTRIES: Entry[] = EMPTY ? ALL_ENTRIES.filter((e) => e.kind === "body") : ALL_ENTRIES;
 export const ENTRY = new Map(ENTRIES.map((e) => [`${e.kind}:${e.id}`, e]));
 
 const has = (a: Amounts | undefined, r: string) => !!a && (a as Record<string, number>)[r] != null;

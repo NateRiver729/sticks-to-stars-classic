@@ -34,7 +34,7 @@ const icons = new Map<string, HTMLCanvasElement>();
 export function iconFor(id: string): HTMLCanvasElement {
   const [kind, a] = id.split(":");
   const res = kind === "prep" || kind === "bprep" ? id.split(":")[2] : a;
-  const key = (kind === "prep" || kind === "bprep") && res === "knowledge" ? "knowledge" : kind === "make" || kind === "hold" || kind === "stock" || kind === "day" || kind === "prep" || kind === "bprep" ? `res:${res}` : kind === "build" || kind === "staff" || kind === "part" ? `${kind}:${a}` : id.startsWith("element:") || id.startsWith("mineral:") || kind === "tech" || kind === "start" || kind === "ms" ? id : kind;
+  const key = QUEST[id]?.icon ? id : (kind === "prep" || kind === "bprep") && res === "knowledge" ? "knowledge" : kind === "make" || kind === "hold" || kind === "stock" || kind === "day" || kind === "prep" || kind === "bprep" ? `res:${res}` : kind === "build" || kind === "staff" || kind === "part" ? `${kind}:${a}` : id.startsWith("element:") || id.startsWith("mineral:") || kind === "tech" || kind === "start" || kind === "ms" ? id : kind;
   let cv = icons.get(key);
   if (cv) return cv;
   cv = document.createElement("canvas");
@@ -43,7 +43,8 @@ export function iconFor(id: string): HTMLCanvasElement {
   c.scale(2, 2);
   const emoji = (e: string, size = 30) => { c.font = `${size}px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(e, 32, 34); };
   try {
-    if (key === "knowledge") emoji("📚");
+    if (QUEST[id]?.icon) emoji(QUEST[id].icon!); // restart #9: the first chapter's own pictures
+    else if (key === "knowledge") emoji("📚");
     else if (key.startsWith("res:")) {
       const a = res, node = NODE_FOR[a];
       if (node) drawNode(c, node, 32, 46, 1.25, 1, 0, false);

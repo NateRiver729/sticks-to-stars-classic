@@ -1,8 +1,14 @@
 import type { NodeKind } from "./types";
+import { EMPTY } from "../core/mode";
 
 export const NODE_KINDS: NodeKind[] = [
-  { id: "deadwood", name: "Fallen branches", surface: "earth", gives: "sticks", amount: 30, regrow: 0.03 },
-  { id: "rock", name: "Loose rocks", surface: "earth", gives: "stones", amount: 60 },
+  // 2026-12-07 restart #4: fallen wood builds back over a year or two (see world/gather.ts), not in hours
+  { id: "deadwood", name: "Fallen branches", surface: "earth", gives: "sticks", amount: 30, regrow: EMPTY ? 40 / (365 * 1440) : 0.03 },
+  // 2026-12-09 restart #7: dry leaf litter on the woodland floor, for thatching shelters. Broadleaf and conifer woods
+  // drop some 3-5 t of leaves and needles a hectare a year (Bray & Gorham, "Litter production in forests of the world",
+  // 1964): about 200 armful-tenths a year on the patch one spot stands for. Per game minute.
+  { id: "litter", name: "Leaf litter", surface: "earth", gives: "leaves", amount: 60, regrow: 200 / (365 * 1440) },
+  { id: "rock", name: EMPTY ? "Loose stones" : "Loose rocks", surface: "earth", gives: "stones", amount: 60 },
   { id: "grass", name: "Tall grass", surface: "earth", gives: "fiber", amount: 24, regrow: 0.04 },
   { id: "berry", name: "Berry bush", surface: "earth", gives: "food", amount: 40, regrow: 0.08 },
   { id: "nut", name: "Nut trees", surface: "earth", gives: "nuts", amount: 30, regrow: 0.02 },

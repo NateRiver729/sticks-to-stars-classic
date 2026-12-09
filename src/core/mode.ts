@@ -11,3 +11,8 @@ function read(): boolean { return true; }
 
 /** true in the Sticks to Stars Classic app */
 export const CLASSIC = read();
+
+// 2026-12-07 restart: Sticks to Stars, rebuilt from a plan. Every piece of content (techs, quests,
+// buildings, jobs, resources, missions, parts) is switched off and comes back one plan item at a time.
+// The engine, art, interface, sound and music stay.
+export const EMPTY = true;

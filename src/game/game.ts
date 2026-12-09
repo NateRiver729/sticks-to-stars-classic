@@ -1,4 +1,5 @@
-import { CLASSIC } from "../core/mode";
+import { xpToNext } from "../world/gather";
+import { CLASSIC, EMPTY } from "../core/mode";
 // The economy: stockpile, levels, techs, time and Earth's health.
 // Production happens in the world (people walking and working); this file has no DOM.
 import { hideRot } from "../science/hides";
@@ -160,6 +161,8 @@ export interface GameState {
   made?: Partial<Record<string, number>>;
   /** quests finished, by id, with when */
   quests?: Record<string, number>;
+  /** 2026-12-09 restart #8–#12: things people have done, counted for ideas and quests (see world/ideas.ts) */
+  feats?: Record<string, number>;
   /** amounts made by each recipe, for the quest book */
   byRecipe?: Record<string, number>;
   /** the most of each resource made in one day, and the running count for today */
@@ -184,7 +187,7 @@ export interface Inquiry { id: number; cause: string; what: string; t: number; c
 
 export function freshState(): GameState {
   const r = Object.fromEntries(RESOURCES.map((x) => [x.id, 0])) as Record<ResourceId, number>;
-  r.food = 30;
+  if (!EMPTY) r.food = 30;
   return { r, builds: { camp: 1 }, techs: {}, xp: 0, level: 1, year: 0, health: 100, t: 0, log: [], won: false, seen: {}, missions: [], flown: {}, nextMission: 1, loc: DEFAULT_LOCATION, dead: 0, deaths: [], over: null, samples: {}, known: {}, classic: CLASSIC || undefined, study: 0, grade: {}, vitC: VITC_DAYS, diet: { food: 1 } };
 }
 
@@ -222,7 +225,7 @@ export class Game {
 
   constructor(state?: GameState, public random: () => number = Math.random) {
     this.s = state ?? freshState();
-    if (!this.s.log.length) this.log("One person, alone on Earth with nothing. Click a branch, rock, tuft of grass or berry bush and they will go and gather it.", "hi");
+    if (!this.s.log.length) this.log(EMPTY ? "One person, alone on Earth with nothing. Click fallen branches or loose stones to send them for a load." : "One person, alone on Earth with nothing. Click a branch, rock, tuft of grass or berry bush and they will go and gather it.", "hi");
   }
 
   has = (id?: string) => !id || id in this.s.techs;
@@ -350,16 +353,16 @@ export class Game {
 
   /** experience the next level takes: at a slow pace the curve also climbs more steeply, so each newcomer
    *  takes a little longer than the one before, all the way up */
-  xpFor(level: number) { return this.pace < 1 ? Math.round(xpNeed(level) * Math.pow(level, 0.35)) : xpNeed(level); }
+  xpFor(level: number) { if (EMPTY) return xpToNext(level); return this.pace < 1 ? Math.round(xpNeed(level) * Math.pow(level, 0.35)) : xpNeed(level); }
   /** work speed against the original pace (1 in tests and old saves) */
   get pace() { return this.s.pace ?? 1; }
   gainXP(n: number) {
     // a slower pace slows levelling twice: less is made, and each thing made counts for less
-    this.s.xp += n * Math.sqrt(this.pace);
+    this.s.xp += n * (EMPTY ? 1 : Math.sqrt(this.pace)); // restart: the XP table is tuned on real game time already
     while (this.s.xp >= this.xpFor(this.s.level)) {
       this.s.xp -= this.xpFor(this.s.level);
       this.s.level++;
-      this.log(`Level ${this.s.level}. Someone new walks into camp. ${this.workers} worker${this.workers > 1 ? "s" : ""} now.`, "hi");
+      this.log(EMPTY ? `Level ${this.s.level}. Someone new is walking in from the wild: ${this.workers} people now.` : `Level ${this.s.level}. Someone new walks into camp. ${this.workers} worker${this.workers > 1 ? "s" : ""} now.`, "hi");
       this.onLevel();
     }
   }
@@ -591,7 +594,8 @@ export class Game {
 export const ERA_YEAR = [-10000, -3000, 0, 1800, 1870, 1900, 1960, 1990, 2010];
 
 /** Resources that are ideas or flows rather than things you stack. */
-export const UNCAPPED = new Set<string>(["knowledge"]);
+// 2026-12-07 restart #4: sticks and stones lie in a heap on open ground: no store to fill yet
+export const UNCAPPED = new Set<string>(EMPTY ? ["knowledge", "sticks", "stones", "leaves"] : ["knowledge"]);
 /** what tanks hold */
 export const LIQUIDS = new Set<string>(["water", "acid", "tar", "oil", "fuel"]);
 /** Storage space for one resource given how many of each building you have. */

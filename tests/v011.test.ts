@@ -104,19 +104,6 @@ describe("v0.11 paths, mud and carts", () => {
     expect(w.mud).toBe(0);
   });
 
-  it("lets haulers carry more with carts", () => {
-    const { g, w } = setup();
-    const u = w.workers[0];
-    w.setJob(u, "hauler");
-    expect(w.haulLoad(u)).toBe(15);
-    g.s.techs.the_wheel = 1;
-    expect(w.haulLoad(u)).toBe(60);
-    g.s.techs.ox_carts = 1;
-    expect(w.haulLoad(u)).toBe(160);
-    u.carry = { res: "stones", amt: 160, hauled: true };
-    expect(w.cartOf(u)).toBe("oxcart");
-  });
-
   it("keeps roads and paths in the save", () => {
     const { g, c, w } = setup();
     g.s.techs.road_building = 1; g.s.r.stones = 50;

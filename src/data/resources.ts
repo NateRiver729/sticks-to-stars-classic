@@ -3,6 +3,7 @@ import type { Era, Resource, ResourceId } from "./types";
 export const RESOURCES: Resource[] = [
   { id: "sticks", name: "Sticks" },
   { id: "stones", name: "Stones" },
+  { id: "leaves", name: "Leaves" },
   { id: "fiber", name: "Fiber" },
   { id: "food", name: "Food" },
   { id: "knowledge", name: "Knowledge" },

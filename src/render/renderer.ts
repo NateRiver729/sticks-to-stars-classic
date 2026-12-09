@@ -1,3 +1,16 @@
+import { EMPTY } from "../core/mode";
+import { LAY_MIN, LIGHT_TILES } from "../world/fire";
+import { SHELTER } from "../world/shelter";
+/** restart #7: how far along a building site is, 0..1 */
+const siteProgress = (b: { kind: string; work?: number }) => SHELTER[b.kind] ? Math.max(0, Math.min(1, 1 - (b.work ?? 0) / SHELTER[b.kind].min)) : 1;
+/** restart #7: the bare frame of a site: corner poles and a ridge going up as the work goes on */
+function drawSiteFrame(c: CanvasRenderingContext2D, x: number, y: number, size: number, p: number) {
+  const a = c.globalAlpha; c.globalAlpha = 1; c.strokeStyle = "#7a5634"; c.lineWidth = 1.6; c.lineCap = "round";
+  const w = size * T, by = y + w - 3, h = 6 + 16 * p;
+  c.beginPath(); c.moveTo(x + 5, by); c.lineTo(x + w / 2, by - h); c.lineTo(x + w - 5, by); c.moveTo(x + 9, by + 1); c.lineTo(x + w / 2, by - h + 2); c.stroke();
+  c.fillStyle = "rgba(90,70,40,.35)"; c.beginPath(); c.ellipse(x + w / 2, by, w * 0.42, 3.5, 0, 0, 7); c.fill();
+  c.globalAlpha = a;
+}
 // Draws the world onto the main canvas each frame.
 import { predatorOf } from "../science/predators";
 import { clayOf, kilnC, ware } from "../science/ceramics";
@@ -20,7 +33,7 @@ import { mediumOf } from "../data/writing";
 import { CROP } from "../data/crops";
 import { ROCKS } from "../science/rocks";
 import { BUILDING } from "../data/buildings";
-import { JOB, type PlacedBuilding, type Unit, type World, BUILD_RADIUS, SURVEY_CELL, roofTop } from "../world/world";
+import { JOB, type PlacedBuilding, type Unit, type World, SURVEY_CELL, roofTop } from "../world/world";
 import { Tile } from "../world/map";
 import { aquiferOf } from "../data/water";
 
@@ -32,7 +45,9 @@ import { drawBuilding, drawCart, drawCritter, drawGuy, drawLampPost, drawRod, dr
 import { lampFor } from "../data/lighting";
 import { ROADS } from "../data/roads";
 import { faunaOf, floraOf, herdOf, hutOf, nutsOf, treesOf } from "../data/fauna";
-import { CHUNK, CPX, TerrainChunks } from "./terrain";
+import { CHUNK, CPX, TerrainChunks, tinted } from "./terrain";
+import { earth } from "../world/earth";
+import { tileToLatLon } from "../world/ground";
 import { dpr, motionOK, settings } from "../core/settings";
 import { STRUCTURE } from "../data/construction";
 
@@ -54,7 +69,12 @@ const PALETTE: Record<"earth" | "moon", Record<number, RGB>> = {
   moon: { [Tile.Water]: [52, 54, 62], [Tile.Sand]: [96, 96, 102], [Tile.Grass]: [146, 146, 152], [Tile.Forest]: [178, 178, 184], [Tile.Hill]: [124, 122, 126] },
 };
 /** terrain is pre-painted at this many pixels per tile, then scaled up */
-const TP = 8;
+const TP_SMALL = 8;
+/** 2026-12-07 restart: below this zoom the real Earth is drawn as a map (see drawFar); the far limit shows ~800 km */
+const FAR_Z = 0.42, MIN_Z_REAL = 0.0018;
+const TILE_M_R = 10;
+/** pre-painted terrain pixels per tile: big real-Earth windows get fewer so the picture stays a sane size */
+const tpOf = (w: { w: number }) => (w.w > 400 ? 2 : TP_SMALL);
 
 /** v0.331: one mark per reason a building has stopped: ↑ output full, ⚡ no power, ° too cold a furnace, ~ season, ? inputs */
 const STALL_GLYPH: Record<string, string> = { full: "↑", inputs: "?", power: "⚡", heat: "°", season: "~", flooded: "≈", exhausted: "×", noherd: "∅", tubes: "!" };
@@ -64,6 +84,9 @@ export class Renderer {
   private terrain: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   hoverTile: { x: number; y: number } | null = null;
+  /** restart #8: a tile What now pointed at, ringed for a few seconds */
+  private pointAt: { x: number; y: number; at: number } | null = null;
+  flashTile(x: number, y: number) { this.pointAt = { x, y, at: performance.now() }; }
   placing: string | null = null;
   /** road tool: "gravel", "paved" or "remove" */
   road: string | null = null;
@@ -123,7 +146,7 @@ export class Renderer {
   /** Zoom toward a screen point, eased. */
   zoomAt(sx: number, sy: number, factor: number) {
     const base = this.zoomGoal || this.cam.zoom;
-    this.zoomGoal = Math.max(0.6, Math.min(3, base * factor));
+    this.zoomGoal = Math.max(this.world.real ? MIN_Z_REAL : 0.6, Math.min(3, base * factor));
     this.zoomAnchor = { x: sx, y: sy };
     if (!motionOK()) this.stepZoom(1);
   }
@@ -218,14 +241,14 @@ export class Renderer {
   }
 
   private paintTerrain(w: World) {
-    const W = w.w, H = w.h, pal = PALETTE[w.surface];
+    const W = w.w, H = w.h, pal = PALETTE[w.surface], TP = tpOf(w);
     // 1px per tile, then scaled up smoothly so biomes blend
     const soft = document.createElement("canvas");
     soft.width = W; soft.height = H;
     const sc = soft.getContext("2d")!;
     const img = sc.createImageData(W, H);
     for (let i = 0; i < W * H; i++) {
-      const [r, g, b] = pal[w.tiles[i]];
+      const [r, g, b] = w.tint ? tinted(pal[w.tiles[i]] as [number, number, number], w.tiles[i], w.tint[i]) : pal[w.tiles[i]];
       const k = 0.9 + w.shade[i] * 0.18;
       img.data[i * 4] = r * k; img.data[i * 4 + 1] = g * k; img.data[i * 4 + 2] = b * k; img.data[i * 4 + 3] = 255;
     }
@@ -236,6 +259,7 @@ export class Renderer {
     const c = cv.getContext("2d")!;
     c.imageSmoothingEnabled = true; c.imageSmoothingQuality = "high";
     c.drawImage(soft, 0, 0, W, H, 0, 0, W * TP, H * TP);
+    if (TP < 4) return cv; // the big real-Earth window: the detailed chunks carry the grain
     const rand = mulberry(w.seed);
     const k = TP / T;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -397,7 +421,7 @@ export class Renderer {
   private geologyFor(w: World) {
     let cv = this.geos.get(w);
     if (cv) return cv;
-    const W = w.w, H = w.h;
+    const W = w.w, H = w.h, TP = tpOf(w);
     const small = document.createElement("canvas"); small.width = W; small.height = H;
     const sc = small.getContext("2d")!, img = sc.createImageData(W, H);
     const rgb = ROCKS.map((r) => [1, 3, 5].map((i) => parseInt(r.color.slice(i, i + 2), 16)));
@@ -413,7 +437,7 @@ export class Renderer {
   private snowFor(w: World) {
     let cv = this.snows.get(w);
     if (cv) return cv;
-    const S = 1, W = w.w, H = w.h;
+    const S = 1, W = w.w, H = w.h, TP = tpOf(w);
     cv = document.createElement("canvas"); cv.width = W * S; cv.height = H * S;
     const c = cv.getContext("2d")!;
     const img = c.createImageData(W * S, H * S), rand = mulberry(w.seed ^ 0x5eed);
@@ -507,14 +531,31 @@ export class Renderer {
   }
 
   clampCamera() {
-    this.cam.zoom = Math.max(0.6, Math.min(3, this.cam.zoom));
+    this.cam.zoom = Math.max(this.world.real ? MIN_Z_REAL : 0.6, Math.min(3, this.cam.zoom));
+    if (this.world.real) return; // no edge: the window follows the camera
     this.cam.x = Math.max(0, Math.min(this.world.w * T, this.cam.x));
     this.cam.y = Math.max(0, Math.min(this.world.h * T, this.cam.y));
+  }
+
+  /** 2026-12-07 restart: keep the real-Earth window round the view, and forget what was painted when it moves */
+  private seenWindow = new Map<World, number>();
+  private followWindow(w: World) {
+    // far out the overview map does the work; the detailed window catches up once you zoom back in
+    const sh = this.cam.zoom >= 0.12 ? w.follow(this.cam.x / T, this.cam.y / T) : null;
+    if (sh) {
+      this.cam.x -= sh.dx * T; this.cam.y -= sh.dy * T;
+      if (this.glide) { this.glide.x -= sh.dx * T; this.glide.y -= sh.dy * T; }
+    }
+    if (this.seenWindow.get(w) !== w.windowVersion) {
+      if (this.seenWindow.has(w)) { this.terrains.delete(w); this.chunks.delete(w); this.softs.delete(w); this.snows.delete(w); this.geos.delete(w); this.terrain = this.terrainFor(w); }
+      this.seenWindow.set(w, w.windowVersion);
+    }
   }
 
   draw(time: number) {
     this.rectCache = undefined;
     this.look = undefined;
+    this.followWindow(this.world);
     const c = this.ctx, w = this.world, g = w.game, cam = this.cam;
     const t = time / 1000;
     const dpr = this.canvas.width / Math.max(1, this.rect().width) || 1;
@@ -529,11 +570,14 @@ export class Renderer {
     c.setTransform(z, 0, 0, z, W / 2 - cam.x * z + sx, H / 2 - cam.y * z + sy);
     c.imageSmoothingEnabled = true;
 
+    // 2026-12-07 restart: zoomed out over the real Earth, a calmer map view (see drawFar)
+    if (w.real && cam.zoom < FAR_Z) { this.drawFar(c, w, W, H, z); return; }
+
     // visible area in tiles
     const MW = w.w;
     const x0 = Math.max(0, Math.floor((cam.x - W / 2 / z) / T) - 2), x1 = Math.min(w.w, Math.ceil((cam.x + W / 2 / z) / T) + 2);
     const y0 = Math.max(0, Math.floor((cam.y - H / 2 / z) / T) - 2), y1 = Math.min(w.h, Math.ceil((cam.y + H / 2 / z) / T) + 3);
-    c.drawImage(this.terrain, x0 * TP, y0 * TP, (x1 - x0) * TP, (y1 - y0) * TP, x0 * T, y0 * T, (x1 - x0) * T, (y1 - y0) * T);
+    { const TP = tpOf(w); c.drawImage(this.terrain, x0 * TP, y0 * TP, (x1 - x0) * TP, (y1 - y0) * TP, x0 * T, y0 * T, (x1 - x0) * T, (y1 - y0) * T); }
     if (settings.detailedGround !== false) this.drawChunks(c, w, x0, y0, x1, y1);
 
     // water: glints that drift with the wind, foam lapping at the shore, and now and then a fish
@@ -612,6 +656,7 @@ export class Renderer {
       const snow = this.snowCover();
       if (snow > 0.01) {
         c.globalAlpha = snow * 0.85;
+        const TP = tpOf(w);
         c.drawImage(this.snowFor(w), x0 * TP, y0 * TP, (x1 - x0) * TP, (y1 - y0) * TP, x0 * T, y0 * T, (x1 - x0) * T, (y1 - y0) * T);
         c.globalAlpha = 1;
       }
@@ -677,7 +722,7 @@ export class Renderer {
     // geology view: what rock lies under the soil
     if (this.geology && !moon) {
       c.globalAlpha = 0.62;
-      c.drawImage(this.geologyFor(w), x0 * TP, y0 * TP, (x1 - x0) * TP, (y1 - y0) * TP, x0 * T, y0 * T, (x1 - x0) * T, (y1 - y0) * T);
+      const TP = tpOf(w); c.drawImage(this.geologyFor(w), x0 * TP, y0 * TP, (x1 - x0) * TP, (y1 - y0) * TP, x0 * T, y0 * T, (x1 - x0) * T, (y1 - y0) * T);
       c.globalAlpha = 1;
       // squares prospectors have searched
       c.strokeStyle = "rgba(255,240,200,.35)"; c.lineWidth = 1; c.setLineDash([4, 4]);
@@ -700,7 +745,7 @@ export class Renderer {
     // build area while placing
     if (this.placing) {
       c.strokeStyle = "rgba(233,162,59,.6)"; c.setLineDash([8, 6]); c.lineWidth = 2;
-      c.beginPath(); c.arc((w.camp.x + 1) * T, (w.camp.y + 1) * T, BUILD_RADIUS * T, 0, 7); c.stroke(); c.setLineDash([]);
+      { const bc = w.buildCenter(this.placing); c.beginPath(); c.arc(bc.x * T, bc.y * T, w.buildRadius(this.placing) * T, 0, 7); } c.stroke(); c.setLineDash([]);
     }
 
     // everything that stands up gets sorted by its foot so things overlap correctly
@@ -724,13 +769,19 @@ export class Renderer {
       const px = lx * T + 4, py = ly * T + T - 3;
       items.push({ y: py, draw: () => drawLampPost(c, lamp.id, px, py, w.lampsLit > 0, t) });
     }
-    const stock = Object.values(g.s.r).reduce((a, b) => a + b, 0);
+    const stock = EMPTY ? 0 : Object.values(g.s.r).reduce((a, b) => a + b, 0); // restart #4: the heaps show what's been gathered, not crates
     const rods = w.surface === "earth" && g.has("lightning_rods");
     const rocketReady = w.surface === "earth" && (g.s.r.parts >= 8 && g.s.r.fuel >= 40);
     for (const b of w.buildings) {
       const size = BUILDING[b.kind].size;
       if (b.x + size < x0 || b.x > x1 || b.y + size < y0 || b.y > y1 + 2) continue;
-      items.push({ y: (b.y + size) * T - 1, draw: () => { drawBuilding(c, b.kind, b.x * T, b.y * T, size, t, busyBuildings.has(b.uid) || (w.powerUsed.get(b.uid) ?? 0) > 0, { stock: b.kind === "gasworks" ? g.s.r.gas : b.kind === "library" ? g.s.r.texts : b.kind === "icehouse" ? g.s.iceKg ?? 0 : stock, cone: b.kind === "icehouse" && g.has("yakhchal") && (g.s.loc === "nile" || g.s.loc === "outback" || g.s.loc === "aegean"), pot: b.kind === "potteryard" ? potColor(g.s.loc, g.has) : undefined, glow: b.kind === "glasshouse" && w.glassCoal > 0, wood: b.kind === "camp" && w.surface === "earth" ? { kg: g.s.r.wood, m: g.s.grade.woodM ?? 0.45, shed: g.has("woodsheds") } : undefined, rocketReady, spin: w.powerAvail.get(b.uid) ?? 0, sw: b.machine?.parts.switching, field: b.field && { stage: b.field.stage, grown: b.field.crop && CROP[b.field.crop] ? b.field.gdd / CROP[b.field.crop].gdd : 0, weeds: b.field.weeds, crop: b.field.crop, salt: b.field.ece ?? 0.5, stooks: b.field.stooks ?? 0, last: b.field.last, scare: g.has("scarecrows"), birds: !!b.field.crop && CROP[b.field.crop]?.res === "grain" && (b.field.stage === "ripe" || b.field.gdd >= 0.8 * (CROP[b.field.crop]?.gdd ?? 1e9)) } }); this.drawPile(b.uid, (b.x + size) * T, (b.y + size) * T); if (rods && STRUCTURE[b.kind]) drawRod(c, (b.x + size / 2) * T, roofTop(b.y, size) * T + 2, w.bolt?.uid === b.uid && time - this.boltAt < 600); } });
+      items.push({ y: (b.y + size) * T - 1, draw: () => { const site = (b.work ?? 0) > 0; if (site) { c.globalAlpha = 0.25 + 0.6 * siteProgress(b); drawSiteFrame(c, b.x * T, b.y * T, size, siteProgress(b)); } drawBuilding(c, b.kind, b.x * T, b.y * T, size, t, busyBuildings.has(b.uid) || (w.powerUsed.get(b.uid) ?? 0) > 0, { fire: w.fire?.uid === b.uid ? { stage: w.fire.stage, kg: w.fire.kg } : undefined, stock: b.kind === "gasworks" ? g.s.r.gas : b.kind === "library" ? g.s.r.texts : b.kind === "icehouse" ? g.s.iceKg ?? 0 : stock, cone: b.kind === "icehouse" && g.has("yakhchal") && (g.s.loc === "nile" || g.s.loc === "outback" || g.s.loc === "aegean"), pot: b.kind === "potteryard" ? potColor(g.s.loc, g.has) : undefined, glow: b.kind === "glasshouse" && w.glassCoal > 0, wood: b.kind === "camp" && w.surface === "earth" ? { kg: g.s.r.wood, m: g.s.grade.woodM ?? 0.45, shed: g.has("woodsheds") } : undefined, rocketReady, spin: w.powerAvail.get(b.uid) ?? 0, sw: b.machine?.parts.switching, field: b.field && { stage: b.field.stage, grown: b.field.crop && CROP[b.field.crop] ? b.field.gdd / CROP[b.field.crop].gdd : 0, weeds: b.field.weeds, crop: b.field.crop, salt: b.field.ece ?? 0.5, stooks: b.field.stooks ?? 0, last: b.field.last, scare: g.has("scarecrows"), birds: !!b.field.crop && CROP[b.field.crop]?.res === "grain" && (b.field.stage === "ripe" || b.field.gdd >= 0.8 * (CROP[b.field.crop]?.gdd ?? 1e9)) } }); c.globalAlpha = 1; this.drawPile(b.uid, (b.x + size) * T, (b.y + size) * T); if (rods && STRUCTURE[b.kind]) drawRod(c, (b.x + size / 2) * T, roofTop(b.y, size) * T + 2, w.bolt?.uid === b.uid && time - this.boltAt < 600); } });
+    }
+    // 2026-12-07 restart #4: what the person brings home lies in two heaps by the starting spot
+    if (EMPTY && !moon) for (const b of w.buildings) if (b.kind === "camp") {
+      const sx = (b.x + 2.7) * T, sy = (b.y + 2.25) * T, kx = (b.x - 0.3) * T, ky = (b.y + 2.35) * T;
+      if (g.s.r.sticks >= 1) items.push({ y: sy, draw: () => drawStickHeap(c, sx, sy, g.s.r.sticks) });
+      if (g.s.r.stones >= 1) items.push({ y: ky, draw: () => drawStoneHeap(c, kx, ky, g.s.r.stones, w.rockAt(b.x, b.y).color) });
     }
     if (!moon && motionOK()) this.updateCritters(w, x0, y0, x1, y1, t);
     // v0.67: the animals that really live there
@@ -840,6 +891,7 @@ export class Renderer {
         const size = BUILDING[b.kind].size;
         if (b.x + size < x0 || b.x > x1 || b.y + size < y0 || b.y > y1 + 2) continue;
         if (b.kind === "campfire") {
+          if (w.fire?.uid === b.uid && w.fire.stage !== "lit") continue; // restart #6: no sparks from a cold hearth
           c.globalCompositeOperation = "lighter";
           for (let i = 0; i < 7; i++) {
             const k = (t * 0.6 + i / 7 + (i * 0.37) % 1) % 1, sx = (b.x + size / 2) * T + Math.sin(k * 9 + i * 2) * 5 + k * wind * 6, sy = (b.y + size) * T - 10 - k * 34;
@@ -870,7 +922,7 @@ export class Renderer {
       const tx = this.hoverTile.x - Math.floor((size - 1) / 2), ty = this.hoverTile.y - Math.floor((size - 1) / 2);
       const ok = w.canPlace(this.placing, tx, ty) && w.canBuild(this.placing);
       c.globalAlpha = 0.6;
-      drawBuilding(c, this.placing, tx * T, ty * T, size, t, false, {});
+      drawBuilding(c, this.placing, tx * T, ty * T, size, t, false, EMPTY && this.placing === "campfire" ? { fire: { stage: "lay", kg: 0 } } : {});
       c.globalAlpha = 1;
       // soft ground: it can go here, but it will sink and crack
       const soft = ok && w.overloadAt(this.placing, tx, ty) > 1;
@@ -879,7 +931,26 @@ export class Renderer {
       c.strokeStyle = !ok ? "#e2675c" : soft ? "#e6aa3c" : "#7cc98a"; c.lineWidth = 2; c.strokeRect(tx * T, ty * T, size * T, size * T);
     } else if (this.hoverTile) {
       const node = w.nodeSeenAt(this.hoverTile.x, this.hoverTile.y);
-      if (node) { c.strokeStyle = w.canHarvest(node) ? "rgba(255,255,255,.7)" : "rgba(226,103,92,.8)"; c.lineWidth = 1.5; c.beginPath(); c.ellipse((node.x + 0.5) * T, (node.y + 0.85) * T, 13, 5, 0, 0, 7); c.stroke(); }
+      // restart: scenery (trees, bushes) gets no ring; a red ring only means "can't gather this yet" once there's something to unlock
+      if (node && (!EMPTY || w.canHarvest(node))) { c.strokeStyle = w.canHarvest(node) ? "rgba(255,255,255,.7)" : "rgba(226,103,92,.8)"; c.lineWidth = 1.5; c.beginPath(); c.ellipse((node.x + 0.5) * T, (node.y + 0.85) * T, 13, 5, 0, 0, 7); c.stroke(); }
+    }
+
+    // restart #8: the spot What now pointed at pulses for 3 seconds
+    if (this.pointAt && !moon) {
+      const k = (performance.now() - this.pointAt.at) / 3000;
+      if (k >= 1) this.pointAt = null;
+      else { const p = (performance.now() / 400) % 1, x = (this.pointAt.x + 0.5) * T, y = (this.pointAt.y + 0.6) * T; c.strokeStyle = `rgba(255,214,120,${(1 - k) * (1 - p)})`; c.lineWidth = 2.5; c.beginPath(); c.ellipse(x, y, 10 + p * 22, 5 + p * 10, 0, 0, 7); c.stroke(); c.strokeStyle = `rgba(255,214,120,${1 - k})`; c.lineWidth = 2; c.beginPath(); c.ellipse(x, y, 14, 6, 0, 0, 7); c.stroke(); }
+    }
+    // restart #7 (Z): hover a building going up, or the campfire being laid or lit, and a small progress bar shows under it
+    if (EMPTY && this.hoverTile && !moon) {
+      const hb = w.buildingAt(this.hoverTile.x, this.hoverTile.y);
+      const f = hb && w.fire?.uid === hb.uid ? w.fire : undefined;
+      const prog = hb && (hb.work ?? 0) > 0 ? siteProgress(hb) : f && f.stage === "lay" ? f.work / LAY_MIN : f && f.stage === "cold" && f.need ? f.work / f.need : -1;
+      if (hb && prog >= 0) {
+        const size = BUILDING[hb.kind].size, bw = Math.max(26, size * T * 0.9), bx = (hb.x + size / 2) * T - bw / 2, by = (hb.y + size) * T + 4;
+        c.fillStyle = "rgba(10,12,20,.75)"; c.beginPath(); c.roundRect(bx - 2, by - 2, bw + 4, 8, 4); c.fill();
+        c.fillStyle = f && f.stage === "cold" ? "#ff9a3c" : "#e9c46a"; c.beginPath(); c.roundRect(bx, by, Math.max(2, bw * Math.min(1, prog)), 4, 2); c.fill();
+      }
     }
 
     // v0.75: the fire front: flames licking up, a glow and a drifting plume
@@ -1004,12 +1075,14 @@ export class Renderer {
     }
   }
 
-  private fog?: { c: OffscreenCanvas | HTMLCanvasElement; big?: OffscreenCanvas | HTMLCanvasElement; v: number; w: World };
+  private fog?: { c: OffscreenCanvas | HTMLCanvasElement; big?: OffscreenCanvas | HTMLCanvasElement; v: number; w: World; wv?: number; at?: number };
   /** pixels of veil per tile: fewer on a huge map */
   private fogScale(w: World) { return w.w * w.h > 250000 ? 2 : 4; }
   /** One pixel per tile: how unknown it is, blurred over two tiles so the edge of the known world is soft. */
   private fogFor(w: World) {
     if (this.fog && this.fog.v === w.seenVersion && this.fog.w === w && this.fog.big) return this.fog.big;
+    // a big real-Earth window: redraw the veil at most three times a second (it costs a few ms)
+    if (this.fog && this.fog.w === w && this.fog.big && this.fog.wv === w.windowVersion && w.real && performance.now() - (this.fog.at ?? 0) < 330) return this.fog.big;
     const cv = this.fog?.w === w ? this.fog.c : (typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(w.w, w.h) : Object.assign(document.createElement("canvas"), { width: w.w, height: w.h }));
     const x = cv.getContext("2d") as CanvasRenderingContext2D;
     const img = x.createImageData(w.w, w.h), d = img.data, S = w.seen, W = w.w, H = w.h;
@@ -1033,8 +1106,81 @@ export class Renderer {
     try { bx.filter = `blur(${FS * 0.9}px)`; } catch { /* no filters: still smoother than before */ }
     bx.drawImage(cv, 0, 0, W * FS, H * FS);
     bx.filter = "none";
-    this.fog = { c: cv, big, v: w.seenVersion, w };
+    this.fog = { c: cv, big, v: w.seenVersion, w, wv: w.windowVersion, at: performance.now() };
     return big;
+  }
+
+  // ---- 2026-12-07 restart, item #3: zooming out over the real Earth ----
+  private overviews = new Map<World, { cv: HTMLCanvasElement; gx0: number; gy0: number; tilesPerPx: number }>();
+  /** The land for 400 km round the start, one pixel a kilometre, coloured from the real data: sea by depth,
+   *  land by what grows there, lit from the north-west on the real heights. Painted once per game. */
+  private overviewFor(w: World) {
+    let o = this.overviews.get(w);
+    if (o) return o;
+    const E = earth(), org = w.origin!;
+    const N = 1200, KM = 67; // a pixel every 670 m
+    const cv = document.createElement("canvas"); cv.width = N; cv.height = N;
+    const c = cv.getContext("2d")!, img = c.createImageData(N, N), d = img.data;
+    const gx0 = -N / 2 * KM, gy0 = -N / 2 * KM;
+    if (E) {
+      const hgt = new Float32Array(N * N), info: { sea: boolean; tree: number; bare: number; snow: number }[] = new Array(N * N);
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        const p = tileToLatLon(org, gx0 + (i + 0.5) * KM, gy0 + (j + 0.5) * KM), s = E.spot(p.lat, p.lon);
+        const wet = E.isWater(p.lat, p.lon);
+        hgt[j * N + i] = s.height; info[j * N + i] = { sea: wet, tree: s.tree, bare: s.bare, snow: s.snow };
+      }
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        const k = j * N + i, f = info[k], h = hgt[k];
+        const gx = hgt[j * N + Math.min(N - 1, i + 1)] - hgt[j * N + Math.max(0, i - 1)], gy = hgt[Math.min(N - 1, j + 1) * N + i] - hgt[Math.max(0, j - 1) * N + i];
+        const lit = Math.max(-0.4, Math.min(0.4, (-gx - gy) / 2000 * 1.5));
+        let r: number, g: number, b: number;
+        if (f.sea) { const dep = Math.min(1, Math.max(0, -h) / 3000); r = 34 - dep * 14; g = 92 - dep * 36; b = 136 - dep * 42; }
+        else if (f.snow > 50) { r = 232; g = 236; b = 242; }
+        else if (f.bare > 50) { r = 206; g = 180; b = 128; }
+        else { const t = f.tree / 100; r = 128 - t * 58; g = 160 - t * 50; b = 84 - t * 30; if (h > 2500) { r = 140; g = 134; b = 120; } }
+        const m = 1 + lit;
+        d[k * 4] = Math.min(255, r * m); d[k * 4 + 1] = Math.min(255, g * m); d[k * 4 + 2] = Math.min(255, b * m); d[k * 4 + 3] = 255;
+      }
+    }
+    c.putImageData(img, 0, 0);
+    o = { cv, gx0, gy0, tilesPerPx: KM };
+    this.overviews.set(w, o);
+    return o;
+  }
+  /** Zoomed out: the region from the overview, the window's own land on top of it where it reaches, the
+   *  fog, and people and buildings as marks big enough to find. */
+  private drawFar(c: CanvasRenderingContext2D, w: World, W: number, H: number, z: number) {
+    const ov = this.overviewFor(w);
+    c.imageSmoothingEnabled = true;
+    const ox = (ov.gx0 - w.ox) * T, oy = (ov.gy0 - w.oy) * T, side = ov.cv.width * ov.tilesPerPx * T;
+    c.drawImage(ov.cv, ox, oy, side, side);
+    // the unknown beyond the window: a veil over the whole map, lifted where people have been
+    c.fillStyle = "rgba(8,10,16,.55)";
+    c.fillRect(ox, oy, side, side);
+    // the window's own land, painted at 2 px a tile, with its fog
+    const TP = tpOf(w);
+    c.drawImage(this.terrain, 0, 0, w.w * TP, w.h * TP, 0, 0, w.w * T, w.h * T);
+    // its fog at the same strength as the veil outside, so unseen land in and out of the window looks alike
+    if (w.seenCount < w.seen.length) { const FS = this.fogScale(w); c.globalAlpha = 0.64; c.drawImage(this.fogFor(w), 0, 0, w.w * FS, w.h * FS, 0, 0, w.w * T, w.h * T); c.globalAlpha = 1; }
+    // buildings and people as marks that keep their size on screen
+    const px = 1 / z;
+    for (const b of w.buildings) { const def = BUILDING[b.kind], sz = Math.max((def?.size ?? 1) * T, 9 * px); c.fillStyle = "#e8a33c"; c.fillRect(b.x * T + T - sz / 2, b.y * T + T - sz / 2, sz, sz); c.strokeStyle = "rgba(0,0,0,.6)"; c.lineWidth = 1.5 * px; c.strokeRect(b.x * T + T - sz / 2, b.y * T + T - sz / 2, sz, sz); }
+    for (const u of w.units) { c.fillStyle = "#fff4dc"; c.beginPath(); c.arc(this.ux(u) * T, this.uy(u) * T, Math.max(T * 0.3, 4 * px), 0, 7); c.fill(); c.strokeStyle = "rgba(0,0,0,.7)"; c.lineWidth = 1.2 * px; c.stroke(); }
+    // night
+    const env = this.env;
+    if (env && settings.dayNight) {
+      const dark = (1 - env.light) * (1 - 0.28 * (env.moon ?? 0));
+      if (dark > 0.01) { c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = `rgba(10,14,34,${Math.min(0.7, dark * 0.75)})`; c.fillRect(0, 0, W, H); }
+    }
+    // scale bar
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    const mPerPx = (TILE_M_R / (T * z)), nice = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000];
+    const m = nice.find((v) => v / mPerPx > 90) ?? nice[nice.length - 1], len = m / mPerPx, dpr = W / Math.max(1, this.rect().width);
+    const bx = 16 * dpr, by = H - 18 * dpr;
+    c.fillStyle = "rgba(10,12,18,.65)"; c.fillRect(bx - 6 * dpr, by - 16 * dpr, len + 12 * dpr, 24 * dpr);
+    c.fillStyle = "#e8e2d4"; c.fillRect(bx, by, len, 2 * dpr);
+    c.font = `600 ${Math.round(11 * dpr)}px 'IBM Plex Mono', monospace`; c.textBaseline = "bottom";
+    c.fillText(m >= 1000 ? `${m / 1000} km` : `${m} m`, bx, by - 3 * dpr);
   }
 
   /** Night, weather and falling things, drawn over the whole screen. */
@@ -1077,10 +1223,16 @@ export class Renderer {
       for (const b of w.buildings) {
         const size = BUILDING[b.kind].size;
         if (b.x + size < x0 || b.x > x1 || b.y + size < y0 || b.y > y1) continue;
+        if (EMPTY && b.kind === "camp") continue; // restart: the starting spot is only a pile, it gives no light
+        if (b.kind === "campfire" && w.fire?.uid === b.uid && w.fire.stage !== "lit") { if (w.fire.stage !== "embers") continue; }
         const p = toScreen((b.x + size / 2) * T, (b.y + size / 2) * T);
-        const r = (b.kind === "campfire" ? 110 : 40 + size * 22) * z * (b.kind === "campfire" ? 1 + Math.sin(time / 90) * 0.04 : 1);
+        // restart #6: the campfire lights about 30 m round it (embers only a faint red glow)
+        const ember = b.kind === "campfire" && w.fire?.uid === b.uid && w.fire.stage === "embers";
+        const r = (b.kind === "campfire" ? (EMPTY ? (ember ? 1.2 : LIGHT_TILES + 1.6) * T : 110) : 40 + size * 22) * z * (b.kind === "campfire" ? 1 + Math.sin(time / 90) * 0.04 : 1);
         const g = c.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-        g.addColorStop(0, `rgba(255,170,80,${(b.kind === "glasshouse" ? (w.glassCoal > 0 ? 0.5 : 0) : 0.28) * dark})`); g.addColorStop(1, "rgba(255,170,80,0)");
+        g.addColorStop(0, `rgba(255,${ember ? 110 : 170},80,${(b.kind === "glasshouse" ? (w.glassCoal > 0 ? 0.5 : 0) : b.kind === "campfire" && EMPTY ? (ember ? 0.3 : 0.55) : 0.28) * dark})`);
+        if (b.kind === "campfire" && EMPTY && !ember) g.addColorStop(0.6, `rgba(255,160,70,${0.3 * dark})`);
+        g.addColorStop(1, "rgba(255,170,80,0)");
         c.fillStyle = g; c.fillRect(p.x - r, p.y - r, r * 2, r * 2);
       }
       // v0.138: the camp's torches throw their own small pools of light
@@ -1633,4 +1785,38 @@ const LEAF = ["#d9772b", "#c4482a", "#e3a93a", "#b9662a", "#d8b04a"];
 
 function mulberry(a: number) {
   return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+/** a seeded 0..1 for the heaps, so each stick and stone keeps its place as the heap grows */
+const heapRand = (i: number, k: number) => { const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return x - Math.floor(x); };
+/** 2026-12-07 restart #4: fallen sticks heaped by the starting spot, one stroke for every few sticks, rising into a mound */
+function drawStickHeap(c: CanvasRenderingContext2D, x: number, y: number, sticks: number) {
+  const n = Math.min(160, Math.ceil(sticks / 3)), R = T * (0.35 + 0.9 * Math.sqrt(n / 160));
+  c.save();
+  c.fillStyle = "rgba(0,0,0,.18)"; c.beginPath(); c.ellipse(x, y + 1, R * 1.05, R * 0.38, 0, 0, 7); c.fill();
+  c.lineCap = "round";
+  for (let i = 0; i < n; i++) {
+    // later sticks land higher up the mound, nearer its middle
+    const f = i / Math.max(1, n), a = heapRand(i, 1) * Math.PI * 2, r = Math.sqrt(heapRand(i, 2)) * R * (1 - f * 0.55);
+    const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r * 0.36 - f * R * 0.55;
+    const ang = heapRand(i, 3) * Math.PI, len = T * (0.28 + heapRand(i, 4) * 0.3);
+    const tone = 70 + Math.floor(heapRand(i, 5) * 50);
+    c.strokeStyle = `rgb(${tone + 40},${tone + 12},${tone - 20})`; c.lineWidth = Math.max(1, T * 0.055);
+    c.beginPath(); c.moveTo(px - Math.cos(ang) * len / 2, py - Math.sin(ang) * len * 0.35 / 2); c.lineTo(px + Math.cos(ang) * len / 2, py + Math.sin(ang) * len * 0.35 / 2); c.stroke();
+  }
+  c.restore();
+}
+/** 2026-12-07 restart #4: loose stones heaped by the starting spot, one for each stone up to a cairn's worth */
+function drawStoneHeap(c: CanvasRenderingContext2D, x: number, y: number, stones: number, color: string) {
+  const n = Math.min(90, Math.ceil(stones)), R = T * (0.22 + 0.55 * Math.sqrt(n / 90));
+  c.save();
+  c.fillStyle = "rgba(0,0,0,.18)"; c.beginPath(); c.ellipse(x, y + 1, R * 1.1, R * 0.4, 0, 0, 7); c.fill();
+  for (let i = 0; i < n; i++) {
+    const f = i / Math.max(1, n), a = heapRand(i, 6) * Math.PI * 2, r = Math.sqrt(heapRand(i, 7)) * R * (1 - f * 0.6);
+    const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r * 0.38 - f * R * 0.6, s = T * (0.07 + heapRand(i, 8) * 0.06);
+    c.fillStyle = color; c.beginPath(); c.ellipse(px, py, s * 1.25, s, heapRand(i, 9) * 3, 0, 7); c.fill();
+    c.fillStyle = "rgba(255,255,255,.18)"; c.beginPath(); c.ellipse(px - s * 0.3, py - s * 0.35, s * 0.55, s * 0.35, 0, 0, 7); c.fill();
+    c.strokeStyle = "rgba(0,0,0,.28)"; c.lineWidth = 0.7; c.beginPath(); c.ellipse(px, py, s * 1.25, s, heapRand(i, 9) * 3, 0, 7); c.stroke();
+  }
+  c.restore();
 }

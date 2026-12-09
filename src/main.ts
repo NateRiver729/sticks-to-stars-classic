@@ -1,4 +1,5 @@
-import { CLASSIC } from "./core/mode";
+import { CLASSIC, EMPTY } from "./core/mode";
+import { loadEarth } from "./world/earth";
 import { isBrowserChord, blocksContextMenu } from "./core/webguard";
 import { DISEASE } from "./science/disease";
 import { herdOf } from "./data/fauna";
@@ -24,6 +25,9 @@ import { SolarView } from "./ui/solar";
 const MINERAL_NAME = (id: string) => (MINERAL[id]?.name ?? id).toLowerCase();
 import { skyMapOpen } from "./game/sky";
 import { TechTree } from "./ui/techtree";
+import { IdeaTree } from "./ui/ideatree";
+import { soundRegion } from "./audio/regions";
+import { SHELTER } from "./world/shelter";
 import { QuestTree } from "./ui/questtree";
 import { Notifier, type Category } from "./ui/notify";
 import { Palette, type PaletteItem } from "./ui/palette";
@@ -48,7 +52,7 @@ import pkg from "../package.json";
 import { bestClock, readClock } from "./science/clocks";
 import { windChill } from "./science/exposure";
 import { seasonNote } from "./ui/seasonnote";
-import { clockText, dateText, snowCover, locationOf, WEATHER_NAME, MONTHS, type Moment } from "./core/calendar";
+import { clockText, dateText, snowCover, locationOf, WEATHER_NAME, MONTHS, DAY, type Moment } from "./core/calendar";
 import { MINERAL } from "./science/minerals";
 import { moonlight } from "./science/sky";
 import { tempText } from "./science/measure";
@@ -74,7 +78,7 @@ const history = new History(200);
 const notes = new Notifier($("toasts"));
 const tips = new Tooltips(document.body);
 
-let game!: Game, colony!: Colony, renderer!: Renderer, hud!: Hud, solar!: SolarView, missions!: MissionsView, tree!: TechTree, qtree!: QuestTree;
+let game!: Game, colony!: Colony, renderer!: Renderer, hud!: Hud, solar!: SolarView, missions!: MissionsView, tree!: TechTree | IdeaTree, qtree!: QuestTree;
 let view: View = "earth";
 let speed = 1, lastSpeed = 1;
 let playtime = 0;
@@ -84,7 +88,7 @@ let started = false;
 
 function infoOf(p: Payload): SaveInfo {
   const g = new Game(migrate(p.game));
-  return { playtime: p.playtime ?? p.game.t ?? 0, year: Math.floor(g.s.year), era: ERAS[g.era].name, people: g.population, techs: Object.keys(g.s.techs).length, level: g.s.level, classic: !!p.game.classic || undefined };
+  return { playtime: p.playtime ?? p.game.t ?? 0, year: Math.floor(g.s.year), era: ERAS[g.era].name, people: g.population, techs: Object.keys(g.s.techs).length, level: g.s.level, classic: !!p.game.classic || undefined, place: locationOf(g.s.loc).name, day: Math.floor((g.s.t ?? 0) / DAY) + 1 };
 }
 // bring a v0.04 colony into the new save slots once
 saves.importLegacy((d) => { const p = d as Payload; return p?.game && p?.colony ? infoOf(p) : null; });
@@ -115,7 +119,7 @@ function start(saved: Payload | null, loc?: string) {
   solar.onDesign = (id) => { missions.openBuilder(id); setView("missions"); };
   missions = new MissionsView($("flightcam") as HTMLCanvasElement, colony);
   $("view-tech").innerHTML = "";
-  tree = new TechTree($("view-tech"), game, () => colony);
+  tree = EMPTY ? new IdeaTree($("view-tech"), game, () => colony) : new TechTree($("view-tech"), game, () => colony); // restart #10: ideas that come by doing
   tree.onQuest = (id) => { setView("quests"); qtree.show(id); };
   $("view-quests").innerHTML = "";
   qtree = new QuestTree($("view-quests"), () => colony);
@@ -126,13 +130,16 @@ function start(saved: Payload | null, loc?: string) {
   game.onLearn = (k) => { if (k.startsWith("min:")) { sfx("research"); event("sample", `identified ${MINERAL[k.slice(4)]?.name ?? "a sample"}`); } };
   wireSurvival(colony.earth);
   if (colony.moon) wireSurvival(colony.moon);
+  // restart #9/#10: ideas that come from doing, and the first chapter's quests
+  colony.onIdea = (i) => { sfx("research"); stinger("discovery"); celebrate(`New idea: ${i.name}`, i.brief, "gold"); };
+  colony.onQuest = (q) => { sfx("coin"); notes.push("discovery", `Quest done: ${q.title} · +${q.xp ?? 0} XP`, when(), { view: "quests" }, false); if (q.id === "h:hut") celebrate("The first hour", "A fire, a roof for four, and the camp is home", "gold"); };
   colony.onMission = (msg) => {
     const done = msg.endsWith("complete");
     notes.push("missions", msg, when(), { view: "missions" });
     if (done) { missions.done.push({ name: msg.replace(/ complete$/, ""), text: "arrived" }); event("arrival"); stinger("arrive"); }
   };
   heard = { level: 0, techs: 0, builds: 0, launched: 0, flown: 0, era: game.era, idle: 0, failed: game.s.failed ?? 0, quakes: game.s.quakes ?? 0, strikes: game.s.strikes ?? 0 };
-  started = true;
+  started = true; savedDay = -1;
   renderer.camIn(colony.earth, saved?.cams?.earth);
   if (colony.moon) renderer.camIn(colony.moon, saved?.cams?.moon);
   view = "earth";
@@ -161,6 +168,10 @@ function wireSurvival(w: World) {
   w.onField = (b, what) => { if (what !== "harvest") { notes.push("discovery", what === "ripe" ? "A field is ripe: reap it before the grain sheds." : "Frost killed a crop.", when(), { surface: w.surface, x: b.x + 1, y: b.y + 1 }); event(what === "ripe" ? "ripe" : "disaster", what === "ripe" ? "a field is ripe" : "frost killed a crop"); } };
   w.onInjury = (u) => { notes.push("people", `${u.name} was hurt and needs rest.`, when(), { surface: w.surface, x: u.x, y: u.y }); event("injury", `${u.name} was hurt`); };
   w.onSample = () => sfx("coin", 0.4);
+  w.onFire = (what) => { const b = w.fireSpot; if (!b) return; const cam = renderer.cam, d = Math.hypot(b.x * T - cam.x, b.y * T - cam.y), near = d < 900 / cam.zoom; if (!near) return; const k = Math.min(1, cam.zoom / 2);
+    if (what === "lit") { sfx("ignite", k); } else if (what === "fail") sfx("fizzle", k); else if (what === "fed") sfx("drop", k * 0.6); else if (what === "laid") sfx("build", k * 0.7); else if (what === "out") sfx("fizzle", k * 0.6); };
+  w.onBuilt = (b) => { sfx("build"); stinger("build"); notes.push("construction", `${BUILDING[b.kind].name} built`, when(), { surface: "earth", x: b.x, y: b.y }, false); };
+  w.onDeliver = (u) => { const cam = renderer.cam, d = Math.hypot(u.x * T - cam.x, u.y * T - cam.y); if (d < 600 / cam.zoom) sfx("drop", Math.min(1, cam.zoom / 2) * 0.9); };
   w.onFind = (u, n) => { sfx("coin", 0.7); notes.push("discovery", `${u.name} found a buried ${NODE_KIND[n.type].name.toLowerCase()}.`, when(), { surface: w.surface, x: n.x, y: n.y }); event("find", `${u.name} found ore`); };
 }
 function gameOver() {
@@ -173,7 +184,7 @@ function gameOver() {
 function when() { return `Year ${Math.floor(game.s.year).toLocaleString("en-US")}`; }
 
 // ---------- saving ----------
-let saveT = 0;
+let saveT = 0, savedDay = -1;
 function autosave() {
   if (!started) return;
   try { saves.autosave(payload(), info(), settings.autosaveSlots); } catch { notes.push("warning", "Couldn't autosave: storage is full. Delete some old saves.", when()); }
@@ -194,6 +205,10 @@ function loadSave(id: string) {
   if (!!p.game.classic !== CLASSIC) { notes.push("warning", `That save is from ${p.game.classic ? "Sticks to Stars Classic" : "the full Sticks to Stars"}: open it there.`, when()); return; }
   start(p);
   notes.push("system", `Loaded “${saves.get(id)?.name ?? "save"}”`, when());
+}
+function saveSlot(n: number) {
+  try { saves.saveSlot(n, payload(), info()); notes.push("system", `Saved in slot ${n}`, when()); sfx("coin"); }
+  catch { notes.push("warning", "Couldn't save: storage is full. Delete some old saves.", when()); }
 }
 function saveAs(name: string) {
   try { saves.write(null, name, "manual", payload(), info()); notes.push("system", `Saved “${name}”`, when()); }
@@ -538,7 +553,7 @@ function listen() {
   const idle = colony.earth.idleWorkers + (colony.moon?.idleWorkers ?? 0);
   const now = { level: s.level, techs: Object.keys(s.techs).length, builds: Object.values(s.builds).reduce((a, b) => a + b, 0), launched: s.nextMission, flown: Object.values(s.flown).reduce((a, b) => a + b, 0), era: game.era, idle, failed: s.failed ?? 0, quakes: s.quakes ?? 0, strikes: s.strikes ?? 0 };
   if (heard.level) {
-    if (now.level > heard.level) { sfx("level"); stinger("worker"); celebrate(`Level ${now.level}`, "Someone new walks into camp", "gold"); }
+    if (now.level > heard.level) { sfx("level"); stinger("worker"); celebrate(`Level ${now.level}`, EMPTY ? `${colony.earth.units[colony.earth.units.length - 1]?.name ?? "Someone"} walks in from the wild` : "Someone new walks into camp", "gold"); }
     else if (now.techs > heard.techs) { sfx("research"); stinger("discovery"); }
     if (now.launched > heard.launched) sfx("launch");
     if (now.quakes > heard.quakes) { sfx("thunder", 1); setTimeout(() => sfx("demolish"), 600); setTimeout(() => sfx("thunder", 0.6), 1400); }
@@ -560,13 +575,15 @@ function workSounds(dt: number) {
   if (workT > 0 || speed === 0) return;
   workT = 0.35 + Math.random() * 0.5;
   const w = world(), cam = renderer.cam;
-  const near = w.units.filter((u) => (u.state === "work" || (u.state === "station" && (u.job === "weaver" || u.job === "tanner"))) && Math.hypot(u.x * T - cam.x, u.y * T - cam.y) < 500 / cam.zoom);
+  const near = w.units.filter((u) => (u.state === "work" || (u.state === "chore" && (u.chore === "light" || u.chore === "build")) || (u.state === "station" && (u.job === "weaver" || u.job === "tanner"))) && Math.hypot(u.x * T - cam.x, u.y * T - cam.y) < 500 / cam.zoom);
   if (!near.length) return;
   const u = near[Math.floor(Math.random() * near.length)];
+  if (u.chore === "light") { sfx("drill", Math.min(1, cam.zoom / 2) * 0.8); return; }
+  if (u.chore === "build") { sfx(Math.random() < 0.5 ? "snap" : "drop", Math.min(1, cam.zoom / 2) * 0.6); return; } // restart #7: poles going up, brush piled on // restart #6: the hand drill rasping on the hearth board
   const job = u.job ?? "";
   const vol = Math.min(1, cam.zoom / 2) * 0.8;
   const stone = job === "gatherer" && u.node != null && w.nodes.find((n) => n.id === u.node)?.type;
-  sfx(job === "fisher" ? "splash" : job === "hunter" ? "spear" : job === "weaver" ? "loom" : job === "tanner" ? "scrape" : stone === "flint" || stone === "rock" ? "knap" : stone === "grass" ? "scrape" : job === "woodcutter" ? "chop" : ["miner", "coalminer", "moonminer", "iceminer", "gatherer"].includes(job) ? "pick" : "dig", vol);
+  sfx(job === "fisher" ? "splash" : job === "hunter" ? "spear" : job === "weaver" ? "loom" : job === "tanner" ? "scrape" : stone === "deadwood" ? "snap" : stone === "litter" ? "leaves" : stone === "flint" || stone === "rock" ? "knap" : stone === "grass" ? "scrape" : job === "woodcutter" ? "chop" : ["miner", "coalminer", "moonminer", "iceminer", "gatherer"].includes(job) ? "pick" : "dig", vol);
 }
 
 // ---------- screens: main menu, pause, settings, saves, stats ----------
@@ -577,6 +594,7 @@ const screens = new Screens($("screen"), saves, {
   newGame: (loc: string) => { if (started) autosave(); start(null, loc); setSpeed(1); notes.push("system", `A new world: ${locationOf(loc).name}, ${locationOf(loc).country}. One person, nothing else.`, when()); },
   loadSave: (id) => { loadSave(id); setSpeed(1); },
   saveAs,
+  saveSlot,
   resume: () => { if (pausedByMenu) { pausedByMenu = false; setSpeed(lastSpeed || 1); } },
   quit: async () => {
     autosave();
@@ -1149,14 +1167,21 @@ function boot() {
   screens.show("main");
   renderBookmarks();
   fitTop();
-  document.body.classList.toggle("classic", CLASSIC);
-  if (CLASSIC) document.title = "Sticks to Stars Classic";
+  document.body.classList.toggle("classic", false);
+  document.body.classList.toggle("empty", EMPTY);
+  document.title = "Sticks to Stars";
 }
 installRipples();
-boot();
+// 2026-12-07 restart: the real Earth's data loads first (about 120 MB, a second or two from disk)
+{
+  const veil = document.createElement("div");
+  veil.className = "earth-loading"; veil.textContent = "Loading the Earth…";
+  document.body.appendChild(veil);
+  void loadEarth().catch((e) => { console.error("world data", e); }).then(() => { veil.remove(); boot(); });
+}
 let fitQueued = false;
-new ResizeObserver(() => { if (fitQueued) return; fitQueued = true; requestAnimationFrame(() => { fitQueued = false; fitTop(); hud.panels.apply(); }); }).observe(document.querySelector(".topbar")!);
-addEventListener("resize", () => { fitTop(); renderer.resize(); solar.resize(); missions.resize(); hud.panels.apply(); });
+new ResizeObserver(() => { if (fitQueued) return; fitQueued = true; requestAnimationFrame(() => { fitQueued = false; fitTop(); hud?.panels.apply(); }); }).observe(document.querySelector(".topbar")!);
+addEventListener("resize", () => { if (!renderer) return; fitTop(); renderer.resize(); solar.resize(); missions.resize(); hud.panels.apply(); });
 addEventListener("pointerdown", unlockAudio);
 (window as unknown as { __game: () => unknown }).__game = () => ({ techIds: () => TECHS.map((t) => t.id), game, colony, renderer, hud, solar, setView, setSpeed, history, saves, screens, env: () => env, setCal: (t: number) => { game.s.t = t; colony.refreshEnv(); } });
 
@@ -1177,7 +1202,7 @@ function soundscape(w: World): Soundscape {
     else { if (t === Tile.Forest) forest++; if (w.tileAt(x + 1, y) === Tile.Water || w.tileAt(x - 1, y) === Tile.Water || w.tileAt(x, y + 1) === Tile.Water || w.tileAt(x, y - 1) === Tile.Water) shore++; }
   }
   const inView = (x: number, y: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
-  const fires = w.buildings.filter((b) => (b.kind === "campfire" || b.kind === "kiln" || b.kind === "clamp" || b.kind === "furnace" || b.kind === "limekiln" || b.kind === "balloonfield") && inView(b.x, b.y)).length;
+  const fires = w.buildings.filter((b) => ((b.kind === "campfire" && (!w.fire || w.fire.uid !== b.uid || w.fire.stage === "lit")) || b.kind === "kiln" || b.kind === "clamp" || b.kind === "furnace" || b.kind === "limekiln" || b.kind === "balloonfield") && inView(b.x, b.y)).length;
   let wild_fire = 0; for (const [i] of w.burning) if (inView(i % w.w, (i / w.w) | 0)) wild_fire++;
   const game = w.nodes.filter((nd) => (nd.type === "game") && nd.amount > 0 && inView(nd.x, nd.y) && w.isSeen(nd.x, nd.y)).length;
   const people = w.units.filter((u) => inView(u.x, u.y)).length;
@@ -1197,7 +1222,7 @@ function soundscape(w: World): Soundscape {
     else if (b.kind === "engineshed") rail++;
   }
   const k = Math.max(1, n);
-  return { water: water / k, shore: shore / k, forest: forest / k, wild: wild / k, fire: Math.min(1.4, fires * 0.6 + wild_fire * 0.08), game: Math.min(1, game * 0.5), people: Math.min(1, people / 4), industry: Math.min(1.5, industry * 0.35), mills: Math.min(1, mills * 0.5), rail: rail ? 1 : 0, mines: Math.min(1, mines * 0.6), smith: Math.min(1, smith * 0.6), herd: Math.min(1, herd * 0.6), looms: Math.min(1, looms * 0.6), blasting: w.game.has("blasting"), firesetting: w.game.has("fire_setting"), ripe, ice: w.surface === "earth" ? w.riverIce : 0, bees: Math.min(1, bees * 0.7), hum: Math.min(1, hum * 0.6) };
+  return { water: water / k, shore: shore / k, forest: forest / k, wild: wild / k, fire: Math.min(1.4, fires * 0.6 + wild_fire * 0.08), game: Math.min(1, game * 0.5), people: Math.min(1, people / 4), industry: Math.min(1.5, industry * 0.35), mills: Math.min(1, mills * 0.5), rail: rail ? 1 : 0, mines: Math.min(1, mines * 0.6), smith: Math.min(1, smith * 0.6), herd: Math.min(1, herd * 0.6), looms: Math.min(1, looms * 0.6), blasting: w.game.has("blasting"), firesetting: w.game.has("fire_setting"), ripe, ice: w.surface === "earth" ? w.riverIce : 0, bees: Math.min(1, bees * 0.7), hum: Math.min(1, hum * 0.6), roof: EMPTY ? Math.min(1, w.buildings.filter((b) => SHELTER[b.kind] && !((b.work ?? 0) > 0) && inView(b.x, b.y)).length * 0.6) : 0 };
 }
 const SIM_DT = 1 / 60, MAX_STEPS = 14, SIM_BUDGET_MS = 10;
 let simAcc = 0, skyT = 0, snow = 0, moonLit = 0;
@@ -1247,6 +1272,7 @@ function jobPick() {
 
 function frame(now: number) {
   requestAnimationFrame(frame);
+  if (!game) { last = now; return; } // the Earth is still loading
   const fStart = performance.now();
   const cap = settings.frameCap;
   frameAcc += now - last;
@@ -1307,7 +1333,9 @@ function frame(now: number) {
     if (started) watchConditions();
     if (!hadMoon && colony.moon) { wireSurvival(colony.moon); celebrate("A base on the Moon", "Your people live on another world", "green"); hud.rebuild(); notes.push("missions", "The Moon base is open", when(), { surface: "moon" }); }
     saveT += dt;
-    if (settings.autosaveMinutes > 0 && saveT > settings.autosaveMinutes * 60) { saveT = 0; autosave(); }
+    // restart #11: an autosave every game day (and on quitting); the full game keeps its real-time autosave
+    if (EMPTY) { const day = Math.floor(game.s.t / DAY); if (day !== savedDay) { if (savedDay >= 0) autosave(); savedDay = day; } }
+    else if (settings.autosaveMinutes > 0 && saveT > settings.autosaveMinutes * 60) { saveT = 0; autosave(); }
     workQueue();
   }
   uiT += dt; sampleT += dt; scapeT += dt;
@@ -1333,7 +1361,7 @@ function frame(now: number) {
   if (started) { listen(); nextHint(dt); }
   setMusicContext({ situation: situation(), era: game.era, season: env.season });
   if (scapeT > 1) { scapeT = 0; scape = view === "earth" && started && screens.page !== "main" ? soundscape(colony.earth) : undefined; }
-  setAmbience({ near: scape, surface: screens.page === "main" ? "none" : view === "earth" ? "earth" : view === "moon" ? "moon" : "none", season: env.season, light: env.light, weather: env.weather, intensity: env.intensity, zoom: renderer.cam.zoom, sinceDawn: (env.timeOfDay - env.sunrise) * 24, region: game.s.loc, herd: herdOf(game.s.loc, game.has("crop_exchange"))?.animal });
+  setAmbience({ near: scape, surface: screens.page === "main" ? "none" : view === "earth" ? "earth" : view === "moon" ? "moon" : "none", season: env.season, light: env.light, weather: env.weather, intensity: env.intensity, zoom: renderer.cam.zoom, sinceDawn: (env.timeOfDay - env.sunrise) * 24, region: EMPTY ? soundRegion(game.s.loc) : game.s.loc, windMs: EMPTY ? env.wind : undefined, herd: herdOf(game.s.loc, game.has("crop_exchange"))?.animal });
   if (surface) {
     if (running) workSounds(dt);
     const d0 = performance.now();

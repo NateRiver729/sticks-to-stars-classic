@@ -14,6 +14,11 @@ export interface SaveInfo {
   /** v0.329: a Classic-mode game */
   classic?: boolean;
   thumb?: string;
+  /** 2026-12-09 restart #11: where the game is and which day it has reached */
+  place?: string;
+  day?: number;
+  /** one of the three save slots (1..3) */
+  slot?: number;
 }
 
 export interface SaveMeta extends SaveInfo {
@@ -94,6 +99,10 @@ export class SaveStore {
     const q = this.list().find((m) => m.kind === "quick");
     return this.write(q?.id ?? null, "Quicksave", "quick", payload, info);
   }
+  /** restart #11: the save in slot n, if any */
+  slot(n: number) { return this.list().find((m) => m.kind === "manual" && m.slot === n && !!m.classic === CLASSIC) ?? null; }
+  /** restart #11: save into slot n, replacing what was there */
+  saveSlot(n: number, payload: unknown, info: SaveInfo) { const old = this.slot(n); return this.write(old?.id ?? null, `Slot ${n}`, "manual", payload, { ...info, slot: n }); }
   quick() { return this.list().find((m) => m.kind === "quick" && !!m.classic === CLASSIC) ?? null; }
 
   exportText(id: string) {

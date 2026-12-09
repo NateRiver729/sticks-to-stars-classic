@@ -2,6 +2,19 @@
 // repeated and varied, arpeggios, sparkles and drums, arranged in 8-bar sections that build and
 // fall away. The Conductor picks tracks for the moment and crossfades between them.
 import { drum, note, type Drum, type Inst, type Out } from "./synth";
+import { EMPTY } from "../core/mode";
+
+/** 2026-12-08 restart: the score is played by a recorded orchestra and arranged like a film score (Z: "less
+ *  chiptune, more epic"): strings and horns, choir in the big moments, cellos and basses, taiko and timpani */
+export const EPIC = EMPTY;
+const EPIC_BAND = { pad: "strings", lead: "brass", bass: "bass", perc: "epic", sparkle: "harp", arp: "staccato" };
+const EPIC_SITUATION: Partial<Record<Situation, Partial<typeof EPIC_BAND>>> = {
+  night: { lead: "flute", perc: "none", arp: undefined }, dawn: { lead: "flute", pad: "choir", perc: "none", arp: undefined },
+  rain: { lead: "cello", perc: "none", arp: undefined }, snow: { lead: "flute", perc: "none", arp: undefined },
+  dusk: { lead: "cello", perc: "soft" }, lament: { lead: "cello", perc: "none", arp: undefined },
+  danger: { perc: "battle" }, storm: { perc: "battle", lead: "brass" }, menu: { pad: "choir", perc: "soft" },
+  space: { pad: "choir", lead: "flute", perc: "none", arp: undefined }, moon: { pad: "choir", lead: "flute", perc: "none", arp: undefined },
+};
 import { candidates, ERA_BANDS, MODES, REGION_BAND, SITUATION_BAND, TRACK, TRACKS, type Situation, type Track } from "./tracks";
 
 const A2 = 110;
@@ -20,8 +33,13 @@ const PERC: Record<string, string[]> = {
   // v0.84: the works (hammer on anvil over the chuff of an engine) and a harvest dance
   forge: ["k.......k.......", "a.....a.a.......", "z...z...z...z..."],
   harvest: ["d...d...d...d...", "....c.......c.c.", "x.xxx.xxx.xxx.xx"],
+  // 2026-12-08 restart: film-score drums
+  epic: ["T.......T..T....", "p...............", "............t..."],
+  soft: ["T...............", "........p......."],
+  battle: ["T...T...T.T.T...", "p.p.....p.p.....", "....t.......t.tt"],
+  none: [],
 };
-const DRUM_OF: Record<string, Drum> = { k: "kick", s: "snare", h: "hat", x: "shaker", d: "handdrum", t: "tom", b: "brush", r: "rim", c: "clap", p: "timpani", i: "tick", a: "anvil", z: "chuff" };
+const DRUM_OF: Record<string, Drum> = { T: "taiko", k: "kick", s: "snare", h: "hat", x: "shaker", d: "handdrum", t: "tom", b: "brush", r: "rim", c: "clap", p: "timpani", i: "tick", a: "anvil", z: "chuff" };
 
 export class Piece {
   readonly out: GainNode;
@@ -78,7 +96,7 @@ export class Piece {
   /** Schedule notes up to `until` (audio clock seconds). */
   schedule(until: number) {
     until = Math.min(until, this.endAt);
-    const six = 60 / this.track.tempo / 4;
+    const six = 60 / (this.track.tempo * (EPIC ? 0.85 : 1)) / 4; // the orchestral score breathes a little slower
     while (this.next < until) { this.play(this.step, this.next, six); this.step++; this.next += six; }
   }
 
@@ -96,7 +114,7 @@ export class Piece {
   private play(step: number, t: number, six: number) {
     const tr = this.track, o = { ...this.o, dest: this.out };
     const offWorld = tr.situation === "space" || tr.situation === "moon" || tr.situation === "menu";
-    const band = { ...(ERA_BANDS[offWorld ? tr.era : this.era] ?? ERA_BANDS[0]), ...(!offWorld && this.era < 3 ? REGION_BAND[musicRegion] : undefined), ...SITUATION_BAND[tr.situation] };
+    const band: { pad: string; lead: string; bass: string; perc: string; sparkle?: string; arp?: string } = EPIC ? { ...EPIC_BAND, ...EPIC_SITUATION[tr.situation] } : { ...(ERA_BANDS[offWorld ? tr.era : this.era] ?? ERA_BANDS[0]), ...(!offWorld && this.era < 3 ? REGION_BAND[musicRegion] : undefined), ...SITUATION_BAND[tr.situation] };
     const bar = Math.floor(step / 16), inBar = step % 16;
     const section = Math.floor(bar / 8);
     // arrangement: 0 intro, then build and release; deterministic per track so it has a shape
@@ -115,13 +133,17 @@ export class Piece {
       // v0.202: richer voicings: a soft seventh from the Industry era on, and an added ninth in the quiet pieces
       if (n === 7 && (this.era >= 3 || calm)) note(o, band.pad as Inst, this.freq(chordDeg + 6, 1), t + 0.02, len * 0.9, 0.45 + energy * 0.15);
       if (calm) note(o, band.pad as Inst, this.freq(chordDeg + n + 1, 1), t + 0.04, len * 0.85, 0.35);
+      // the choir comes in for the big sections: root and fifth, and the root an octave up
+      if (EPIC && !calm && energy > 0.65) for (const [d, oc] of [[0, 1], [fifth, 1], [0, 2]] as const) note(o, "choir", this.freq(chordDeg + d, oc), t + 0.05, len * 0.95, 0.5 + energy * 0.35);
     }
     // bass
     if (band.bass !== "none") {
       const pattern = sit === "danger" || sit === "storm" ? inBar % 2 === 0 : sit === "building" ? inBar % 4 === 0 || inBar === 10 : calm ? inBar === 0 && bar % 2 === 0 : inBar === 0 || inBar === 8 || (energy > 0.8 && inBar === 14);
       // v0.202: in the busier bars the bass walks into the next chord instead of jumping to it
       const nextDeg = tr.prog[(bar + 1) % tr.prog.length], walk = inBar === 14 && nextDeg !== chordDeg;
-      if (pattern) note(o, band.bass as Inst, this.freq(walk ? nextDeg + (nextDeg > chordDeg ? -1 : 1) : chordDeg + (inBar === 14 ? fifth : 0), -1), t, six * (calm ? 30 : sit === "danger" || sit === "storm" ? 1.6 : 6), 0.8);
+      const bd = walk ? nextDeg + (nextDeg > chordDeg ? -1 : 1) : chordDeg + (inBar === 14 ? fifth : 0), bl = six * (calm ? 30 : sit === "danger" || sit === "storm" ? 1.6 : 6);
+      if (pattern) note(o, band.bass as Inst, this.freq(bd, -1), t, bl, 0.8);
+      if (pattern && EPIC) note(o, "cello", this.freq(bd, 0), t, bl, 0.55); // cellos double the basses an octave up
     } else if (inBar === 0 && bar % 2 === 0) note(o, "drone", this.freq(chordDeg, -1), t, six * 32, 0.7);
 
     // melody: motif A for most bars, motif B in the second half of each section, transposed to the chord
@@ -129,14 +151,14 @@ export class Piece {
     // v0.202: a little swing on the off-beats in the lively pieces, and every note a few milliseconds human
     const swing = calm ? 0 : sit === "harvest" || sit === "day" || sit === "explore" || sit === "dusk" ? 0.2 : 0.08;
     const tm = Math.max(t, t + (inBar % 4 === 2 ? six * swing : 0) + (this.r() - 0.5) * 0.014);
-    if (melodyOn && inBar % 2 === 0) {
+    if (melodyOn && inBar % 2 === 0 && (!EPIC || inBar % 4 === 0)) { // the orchestra's tune moves in broader steps
       const m = (bar % 8) >= 4 ? this.motifB : this.motif;
       const slot = (inBar / 2 + (bar % 2) * 4) % 8;
       let d = m[slot];
       if (d !== -99 && this.r() < (calm ? 0.55 : 0.85)) {
         if (this.r() < 0.12) d += this.r() < 0.5 ? 1 : -1; // small variations each time through
         const nextRest = m[(slot + 1) % 8] === -99;
-        note(o, band.lead as Inst, this.freq(d + chordDeg % 2, 2), tm, six * (nextRest ? 3.5 : 1.8), (0.75 + energy * 0.35) * (0.9 + this.r() * 0.2));
+        note(o, band.lead as Inst, this.freq(d + chordDeg % 2, EPIC ? 1 : 2), tm, six * (nextRest ? 3.5 : 1.8) * (EPIC ? 2.2 : 1), (0.75 + energy * 0.35) * (0.9 + this.r() * 0.2));
         this.lastDeg = d + chordDeg % 2;
       } else if (d === -99 && energy > 0.55 && band.sparkle && this.lastDeg !== undefined && this.r() < 0.6) {
         // v0.202: in the melody's rests a second voice answers it, softly, a third above
@@ -145,8 +167,12 @@ export class Piece {
     }
     // arpeggio
     if (band.arp && (sit === "research" || sit === "launch" || sit === "building" || energy > 0.7) && !calm) {
+      // the strings drive the big sections with a pulsing ostinato on the chord
+      if (EPIC) { const seq = [0, 0, fifth, 0, n, 0, fifth, 0]; if (inBar % 2 === 0) note(o, "staccato", this.freq(chordDeg + seq[(inBar >> 1) % 8], 0), t, six * 1.4, 0.55 + energy * 0.45); }
+      else {
       const seq = [0, third, fifth, n, fifth, third];
       if (inBar % (sit === "launch" ? 1 : 2) === 0) note(o, band.arp as Inst, this.freq(chordDeg + seq[(step >> (sit === "launch" ? 0 : 1)) % seq.length], 1 + (sit === "launch" && section % 2 ? 1 : 0)), t, six * 1.5, 0.6 + energy * 0.4);
+      }
     }
     // sparkles: occasional high notes, more at night, in space and in winter
     if (band.sparkle && (inBar % 4 === 3) && this.r() < (calm ? 0.35 : 0.15) + (tr.season === 3 ? 0.1 : 0)) {
@@ -157,7 +183,7 @@ export class Piece {
       const pat = sit === "danger" ? ["k...k...k...k.k.", "....s.......s.ss", "t.....t.t...t..."] : sit === "launch" && section % 2 === 1 ? ["k.k.k.k.k.k.k.k.", "s.ss.ss.s.ssssss"] : PERC[band.perc] ?? [];
       // v0.202: a short fill on the hand drum or toms to close each eight-bar section
       const fill = bar % 8 === 7 && inBar >= 12 && energy > 0.5 && sit !== "danger";
-      if (fill) drum(o, band.perc === "tribal" || band.perc === "frame" || band.perc === "harvest" ? "handdrum" : "tom", t, 0.5 + (inBar - 12) * 0.12);
+      if (fill) drum(o, EPIC ? (inBar % 2 ? "timpani" : "taiko") : band.perc === "tribal" || band.perc === "frame" || band.perc === "harvest" ? "handdrum" : "tom", t, 0.5 + (inBar - 12) * 0.12);
       pat.forEach((line, li) => {
         if (fill && li > 0) return;
         if (li > 0 && energy < 0.5) return;

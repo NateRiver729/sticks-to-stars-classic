@@ -3,6 +3,7 @@
 // date (the sunrise equation), temperatures and rain from the start location's climate normals.
 // Pure functions so the sim and the tests can both use them.
 import { LOCATION, DEFAULT_LOCATION, type Location } from "../data/locations";
+import { parseSpot, spotLocation } from "../data/spot";
 
 export const SEASONS = ["Spring", "Summer", "Autumn", "Winter"] as const;
 export type Season = 0 | 1 | 2 | 3;
@@ -87,7 +88,9 @@ export function windAt(seed: number, day: number, timeOfDay: number, loc: Locati
   const wx = weather === "storm" ? 1.6 + 1.2 * intensity : weather === "rain" || weather === "snow" ? 1.15 : weather === "fog" ? 0.35 : 1;
   return Math.max(0, base * diurnal * gust * wx);
 }
-export function locationOf(id?: string): Location { return LOCATION[id ?? DEFAULT_LOCATION] ?? LOCATION[DEFAULT_LOCATION]; }
+export function locationOf(id?: string): Location { return LOCATION[id ?? DEFAULT_LOCATION] ?? (id && spotLocation(id)) ?? LOCATION[DEFAULT_LOCATION]; }
+/** 2026-12-07 restart: where on the globe a game starts (a preset place, or any "@lat,lon" spot) */
+export function originOf(id?: string) { const p = id ? parseSpot(id) : null; if (p) return p; const l = locationOf(id); return { lat: l.lat, lon: l.lon }; }
 
 /** Day of year (0-based) to month and day. */
 export function monthOf(doy: number) {

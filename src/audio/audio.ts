@@ -1,11 +1,14 @@
-// All sound is made in code with the Web Audio API: no audio files.
+// Sound is made in code with the Web Audio API; since the restart the music plays on recorded orchestra samples (audio/samples.ts).
 // Buses: effects, interface, music and ambience, each with its own volume, into a master bus.
+import { EPIC } from "./music";
+import { useOrchestra } from "./synth";
+import { loadOrchestra } from "./samples";
 import { settings, onSettings } from "../core/settings";
 import { Conductor, type MusicContext, type StingerKind, setMusicRegion } from "./music";
 import type { Out } from "./synth";
 import type { Track } from "./tracks";
 
-export type Sfx = "click" | "order" | "deny" | "build" | "research" | "level" | "launch" | "arrive" | "chop" | "pick" | "dig" | "coin" | "alarm" | "thunder" | "demolish" | "undo" | "splash" | "spear" | "loom" | "scrape" | "knap";
+export type Sfx = "click" | "order" | "deny" | "build" | "research" | "level" | "launch" | "arrive" | "chop" | "pick" | "dig" | "coin" | "alarm" | "thunder" | "demolish" | "undo" | "splash" | "spear" | "loom" | "scrape" | "knap" | "snap" | "drop" | "ignite" | "fizzle" | "drill" | "leaves";
 export type UiSound = "click" | "hover" | "open" | "close" | "toggle" | "notify" | "error" | "type";
 
 let ctx: AudioContext | null = null;
@@ -32,10 +35,12 @@ export function unlockAudio() {
   musicBus = ctx.createGain(); musicBus.connect(comp);
   ambBus = ctx.createGain(); ambBus.connect(comp);
   reverb = ctx.createConvolver();
-  const len = ctx.sampleRate * 2.8, ir = ctx.createBuffer(2, len, ctx.sampleRate);
-  for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2); }
+  // 2026-12-08 restart: a concert hall for the orchestra (longer, darker tail, a short pre-delay)
+  const len = ctx.sampleRate * (EPIC ? 3.6 : 2.8), ir = ctx.createBuffer(2, len, ctx.sampleRate), pre = EPIC ? Math.round(ctx.sampleRate * 0.025) : 0;
+  for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); let lp = 0; for (let i = pre; i < len; i++) { const x = Math.random() * 2 - 1; lp = EPIC ? lp + (x - lp) * (0.55 - 0.4 * (i / len)) : x; d[i] = lp * Math.pow(1 - i / len, EPIC ? 2.6 : 3.2); } }
   reverb.buffer = ir;
-  const wet = ctx.createGain(); wet.gain.value = 0.32; reverb.connect(wet); wet.connect(comp);
+  const wet = ctx.createGain(); wet.gain.value = EPIC ? 0.4 : 0.32; reverb.connect(wet); wet.connect(comp);
+  if (EPIC) { useOrchestra(true); void loadOrchestra(ctx); }
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
   const nd = noiseBuf.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
   applyVolumes(true);
@@ -129,6 +134,15 @@ export function sfx(name: Sfx, v = 1) {
     case "spear": noise(t, 0.12, { vol: 0.1 * v, freq: 2500, q: 1.5, sweep: 900 }); tone(140, t + 0.12, 0.06, { type: "triangle", vol: 0.14 * v, slide: 0.5 }); break;
     case "loom": tone(330 + Math.random() * 40, t, 0.04, { type: "triangle", vol: 0.1 * v, filter: 1800 }); tone(250, t + 0.16, 0.05, { type: "triangle", vol: 0.08 * v, filter: 1500 }); break;
     case "scrape": noise(t, 0.3, { vol: 0.08 * v, freq: 3000, q: 2, sweep: 2000 }); break;
+    // 2026-12-07 restart #4: a dry stick snapping as it's picked up; an armful or stones set down on the heap
+    // restart #6: the fire catches (a soft whoosh, then crackles); a drill try that fails (a dry rasp dying away); the drill spinning
+    case "ignite": noise(t, 0.9, { vol: 0.3 * v, freq: 500, q: 0.7, sweep: 1400 }); for (let i = 0; i < 7; i++) noise(t + 0.25 + i * (0.08 + Math.random() * 0.12), 0.025, { vol: 0.16 * v, freq: 2200 + Math.random() * 1600, q: 4 }); break;
+    case "fizzle": noise(t, 0.5, { vol: 0.12 * v, freq: 1600, q: 1.2, sweep: 500 }); break;
+    // restart #12: an armful of dry leaves scooped up: a soft crunch, then crackles
+    case "leaves": noise(t, 0.35, { vol: 0.1 * v, freq: 2600, q: 0.6, sweep: 1800 }); for (let i = 0; i < 6; i++) noise(t + 0.04 + i * (0.04 + Math.random() * 0.05), 0.03, { vol: 0.07 * v, freq: 3500 + Math.random() * 2500, q: 2.5 }); break;
+    case "drill": for (let i = 0; i < 4; i++) noise(t + i * 0.11, 0.08, { vol: 0.08 * v, freq: 900 + (i % 2) * 300, q: 2.5 }); break;
+    case "snap": noise(t, 0.035, { vol: 0.28 * v, freq: 2600 + Math.random() * 900, q: 3 }); noise(t + 0.03, 0.06, { vol: 0.1 * v, freq: 1400, q: 1.5 }); break;
+    case "drop": noise(t, 0.18, { vol: 0.22 * v, freq: 420, q: 0.9, sweep: 200 }); for (let i = 0; i < 3; i++) noise(t + 0.04 + i * 0.05, 0.04, { vol: 0.09 * v, freq: 1800 + Math.random() * 800, q: 3 }); break;
     case "knap": tone(3200 + Math.random() * 800, t, 0.03, { type: "square", vol: 0.05 * v, filter: 6000 }); tone(1800, t + 0.01, 0.05, { type: "sine", vol: 0.05 * v, slide: 0.7 }); break;
     case "launch":
       noise(t, 6, { vol: 0.5 * v, freq: 120, type: "lowpass", sweep: 60 });
@@ -177,8 +191,8 @@ export const musicPlayer = {
 };
 
 // ---------- ambience ----------
-export interface AmbienceState { surface: "earth" | "moon" | "none"; season: number; light: number; weather: string; intensity: number; zoom: number; /** hours from sunrise (negative before) */ sinceDawn?: number; /** v0.72: the starting place, for its own animal calls */ region?: string; /** v0.82: what grazes the pastures here */ herd?: string; /** v0.39: what is on screen, each 0..1: open water, shoreline, woods, a fire, game, land nobody has seen */ near?: Soundscape }
-export interface Soundscape { water: number; shore: number; forest: number; fire: number; game: number; wild: number; people: number; /** v0.54: machines, mills and engines in view */ industry?: number; mills?: number; rail?: number; /** v0.82: mines, smithies, pastures, looms and potters in view */ mines?: number; smith?: number; herd?: number; looms?: number; blasting?: boolean; firesetting?: boolean; /** v0.84: fields standing ripe or being reaped */ ripe?: number; /** v0.90: river ice, cm */ ice?: number; /** v0.106: bee gardens with bees flying, and reactors and cascades humming */ bees?: number; hum?: number }
+export interface AmbienceState { surface: "earth" | "moon" | "none"; season: number; light: number; weather: string; intensity: number; zoom: number; /** hours from sunrise (negative before) */ sinceDawn?: number; /** v0.72: the starting place, for its own animal calls */ region?: string; /** restart #12: the wind here now, m/s */ windMs?: number; /** v0.82: what grazes the pastures here */ herd?: string; /** v0.39: what is on screen, each 0..1: open water, shoreline, woods, a fire, game, land nobody has seen */ near?: Soundscape }
+export interface Soundscape { water: number; shore: number; forest: number; fire: number; game: number; wild: number; people: number; /** v0.54: machines, mills and engines in view */ industry?: number; mills?: number; rail?: number; /** v0.82: mines, smithies, pastures, looms and potters in view */ mines?: number; smith?: number; herd?: number; looms?: number; blasting?: boolean; firesetting?: boolean; /** v0.84: fields standing ripe or being reaped */ ripe?: number; /** v0.90: river ice, cm */ ice?: number; /** v0.106: bee gardens with bees flying, and reactors and cascades humming */ bees?: number; hum?: number; /** restart #12: roofs in view, for rain drumming on thatch */ roof?: number }
 
 const ambience = {
   state: { surface: "none", season: 0, light: 1, weather: "clear", intensity: 0, zoom: 1 } as AmbienceState,
@@ -187,6 +201,7 @@ const ambience = {
   nextBird: 0, nextCricket: 0, nextOwl: 0, nextThunder: 0, nextFrog: 0, nextPecker: 0, nextCuckoo: 0, nextRustle: 0, nextCrackle: 0, nextWolf: 0, nextDeer: 0, nextBuzz: 0, nextGull: 0, nextPlop: 0, nextVoice: 0, nextClank: 0, nextCreak: 0, nextWhistle: 0, nextHiss: 0, nextRegion: 0, nextPick: 0, nextBlast: 0, nextAnvil: 0, nextHerd: 0, nextLoom: 0, nextIce: 0, nextHive: 0, nextHum: 0,
   machine: null as GainNode | null,
   lap: null as GainNode | null, lapF: null as BiquadFilterNode | null, fireBed: null as GainNode | null,
+  roofRain: null as GainNode | null, nextDrip: 0,
   loop(freq: number, type: BiquadFilterType, q: number) {
     const s = ctx!.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
     const f = ctx!.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
@@ -200,6 +215,7 @@ const ambience = {
     this.hum = this.loop(90, "lowpass", 4).g;
     const l = this.loop(420, "lowpass", 1.2); this.lap = l.g; this.lapF = l.f;
     this.fireBed = this.loop(1400, "bandpass", 0.6).g;
+    this.roofRain = this.loop(900, "bandpass", 0.9).g; // restart #12: rain on a thatched roof, duller and closer than rain in the open
     this.machine = this.loop(120, "bandpass", 3).g;
     // v0.199: the air's own chord. Four soft voices under everything, through a slowly breathing filter and the
     // reverb; the chord drifts with the day: open and hopeful at dawn, wide and bright by day, warm at dusk, deep at night
@@ -235,13 +251,18 @@ const ambience = {
   tick() {
     if (!ctx || !this.wind) return;
     const s = this.state, t = ctx.currentTime, earth = s.surface === "earth";
-    const windy = earth ? 0.02 + (s.season === 2 ? 0.05 : s.season === 3 ? 0.07 : 0.015) + (s.weather === "storm" ? 0.12 * s.intensity : 0) + (s.weather === "snow" ? 0.04 * s.intensity : 0) : 0;
+    // restart #12: the wind follows the real wind at the place when it's known, else the season
+    const windy = earth ? (s.windMs != null ? 0.006 + 0.0065 * Math.min(16, s.windMs) : 0.02 + (s.season === 2 ? 0.05 : s.season === 3 ? 0.07 : 0.015)) + (s.weather === "storm" ? 0.12 * s.intensity : 0) + (s.weather === "snow" ? 0.04 * s.intensity : 0) : 0;
     this.wind.gain.setTargetAtTime(windy, t, 1.5);
     this.windF!.frequency.setTargetAtTime(350 + Math.sin(t * 0.13) * 200 + Math.sin(t * 0.37) * 90, t, 0.8);
     const wet = earth && (s.weather === "rain" || s.weather === "storm") ? s.intensity * (s.weather === "storm" ? 0.22 : 0.13) : 0;
     this.rain!.gain.setTargetAtTime(wet, t, 1.2);
     this.hum!.gain.setTargetAtTime(s.surface === "moon" ? 0.12 : 0, t, 1);
     const nr = s.near, close = Math.min(1.4, Math.max(0.4, s.zoom));
+    // restart #12: rain drumming on the roofs in view, and drips off the eaves
+    const onRoof = earth && nr?.roof && wet > 0 ? Math.min(1, nr.roof) * Math.min(1, wet * 6) * close : 0;
+    this.roofRain!.gain.setTargetAtTime(onRoof * 0.07, t, 1);
+    if (onRoof > 0 && t > this.nextDrip) { this.nextDrip = t + 0.15 + Math.random() * 0.6; tone(1200 + Math.random() * 900, t, 0.04, { type: "sine", vol: 0.012 * onRoof, bus: ambBus, slide: 0.6, attack: 0.002, wet: true }); }
     // water lapping on the bank, swelling and falling like small waves
     const lap = earth && nr && !((nr.ice ?? 0) > 0.5) ? Math.min(1, nr.shore * 6 + nr.water * 0.4) * close : 0; // v0.90: no lapping under ice
     this.lap!.gain.setTargetAtTime(lap * (0.05 + 0.035 * Math.sin(t * 0.9) + 0.02 * Math.sin(t * 2.3)), t, 0.3);
@@ -567,6 +588,31 @@ const ambience = {
         break;
       case "andes":
         if (day) tone(1900, t, 0.8, { ...v(0.016), slide: 1.12, attack: 0.15 }); // a tinamou's long whistle
+        break;
+      // restart #12: voices for anywhere on Earth
+      case "thames":
+        if (day && s.season !== 3) { const f = 2000 + Math.random() * 400; [1, 1.25, 0.9, 1.5, 1.1, 0.8].forEach((m, i) => tone(f * m, t + i * 0.13, 0.11, { ...v(0.016), slide: 1.05, attack: 0.02 })); } // a blackbird's fluting phrase
+        else if (day) for (let i = 0; i < 5; i++) tone(5200 - i * 300, t + i * 0.09, 0.05, v(0.012)); // a robin's thin winter song
+        break;
+      case "aegean":
+        if (day && s.season === 1) for (let i = 0; i < 26; i++) tone(4600 + (i % 2) * 400, t + i * 0.06, 0.05, { type: "square", vol: 0.004, bus: ambBus }); // cicadas in the heat
+        else if (night) tone(1250, t, 0.25, { ...v(0.016), attack: 0.03 }); // a scops owl's single "tyoo"
+        break;
+      case "tundra":
+        if (day && s.season !== 3) { for (let i = 0; i < 6; i++) tone(420 - i * 18, t + i * 0.09, 0.08, { type: "sawtooth", vol: 0.006, bus: ambBus, filter: 1200, wet: true }); } // a ptarmigan's croaking rattle
+        else if (night) tone(300, t, 2.4, { ...v(0.012), slide: 1.35, attack: 0.6 }); // a far wolf
+        break;
+      case "jungle":
+        if (day) { for (let i = 0; i < 4; i++) tone(700 * Math.pow(1.12, i), t + i * 0.45, 0.35, { ...v(0.018), slide: 1.25, attack: 0.05 }); } // a koel's rising "ko-el", again and higher
+        else for (let i = 0; i < 16; i++) tone(4800 + (i % 3) * 200, t + i * 0.035, 0.02, { type: "square", vol: 0.004, bus: ambBus }); // night insects
+        break;
+      case "savanna":
+        if (day) { tone(520, t, 0.3, { ...v(0.018), attack: 0.06 }); tone(470, t + 0.35, 0.5, { ...v(0.016), attack: 0.08 }); tone(520, t + 1, 0.3, v(0.014)); } // a dove's soft coo
+        else if (night) for (let i = 0; i < 14; i++) tone(5000, t + i * 0.04, 0.02, { type: "square", vol: 0.004, bus: ambBus });
+        break;
+      case "steppe":
+        if (day && s.season !== 3) for (let i = 0; i < 18; i++) tone(3000 + Math.random() * 1600, t + i * 0.07, 0.06, { ...v(0.01), slide: 1.1, attack: 0.01 }); // a skylark high up, singing without a pause
+        else if (night && s.season !== 3) tone(360, t, 1.8, { ...v(0.012), slide: 1.3, attack: 0.5 }); // a wolf far off
         break;
     }
   },
