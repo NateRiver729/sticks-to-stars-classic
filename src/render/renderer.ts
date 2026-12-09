@@ -1,5 +1,16 @@
 import { EMPTY } from "../core/mode";
-import { LIGHT_TILES } from "../world/fire";
+import { LAY_MIN, LIGHT_TILES } from "../world/fire";
+import { SHELTER } from "../world/shelter";
+/** restart #7: how far along a building site is, 0..1 */
+const siteProgress = (b: { kind: string; work?: number }) => SHELTER[b.kind] ? Math.max(0, Math.min(1, 1 - (b.work ?? 0) / SHELTER[b.kind].min)) : 1;
+/** restart #7: the bare frame of a site: corner poles and a ridge going up as the work goes on */
+function drawSiteFrame(c: CanvasRenderingContext2D, x: number, y: number, size: number, p: number) {
+  const a = c.globalAlpha; c.globalAlpha = 1; c.strokeStyle = "#7a5634"; c.lineWidth = 1.6; c.lineCap = "round";
+  const w = size * T, by = y + w - 3, h = 6 + 16 * p;
+  c.beginPath(); c.moveTo(x + 5, by); c.lineTo(x + w / 2, by - h); c.lineTo(x + w - 5, by); c.moveTo(x + 9, by + 1); c.lineTo(x + w / 2, by - h + 2); c.stroke();
+  c.fillStyle = "rgba(90,70,40,.35)"; c.beginPath(); c.ellipse(x + w / 2, by, w * 0.42, 3.5, 0, 0, 7); c.fill();
+  c.globalAlpha = a;
+}
 // Draws the world onto the main canvas each frame.
 import { predatorOf } from "../science/predators";
 import { clayOf, kilnC, ware } from "../science/ceramics";
@@ -731,7 +742,7 @@ export class Renderer {
     // build area while placing
     if (this.placing) {
       c.strokeStyle = "rgba(233,162,59,.6)"; c.setLineDash([8, 6]); c.lineWidth = 2;
-      c.beginPath(); c.arc((w.camp.x + 1) * T, (w.camp.y + 1) * T, w.buildRadius(this.placing) * T, 0, 7); c.stroke(); c.setLineDash([]);
+      { const bc = w.buildCenter(this.placing); c.beginPath(); c.arc(bc.x * T, bc.y * T, w.buildRadius(this.placing) * T, 0, 7); } c.stroke(); c.setLineDash([]);
     }
 
     // everything that stands up gets sorted by its foot so things overlap correctly
@@ -761,7 +772,7 @@ export class Renderer {
     for (const b of w.buildings) {
       const size = BUILDING[b.kind].size;
       if (b.x + size < x0 || b.x > x1 || b.y + size < y0 || b.y > y1 + 2) continue;
-      items.push({ y: (b.y + size) * T - 1, draw: () => { drawBuilding(c, b.kind, b.x * T, b.y * T, size, t, busyBuildings.has(b.uid) || (w.powerUsed.get(b.uid) ?? 0) > 0, { fire: w.fire?.uid === b.uid ? { stage: w.fire.stage, kg: w.fire.kg } : undefined, stock: b.kind === "gasworks" ? g.s.r.gas : b.kind === "library" ? g.s.r.texts : b.kind === "icehouse" ? g.s.iceKg ?? 0 : stock, cone: b.kind === "icehouse" && g.has("yakhchal") && (g.s.loc === "nile" || g.s.loc === "outback" || g.s.loc === "aegean"), pot: b.kind === "potteryard" ? potColor(g.s.loc, g.has) : undefined, glow: b.kind === "glasshouse" && w.glassCoal > 0, wood: b.kind === "camp" && w.surface === "earth" ? { kg: g.s.r.wood, m: g.s.grade.woodM ?? 0.45, shed: g.has("woodsheds") } : undefined, rocketReady, spin: w.powerAvail.get(b.uid) ?? 0, sw: b.machine?.parts.switching, field: b.field && { stage: b.field.stage, grown: b.field.crop && CROP[b.field.crop] ? b.field.gdd / CROP[b.field.crop].gdd : 0, weeds: b.field.weeds, crop: b.field.crop, salt: b.field.ece ?? 0.5, stooks: b.field.stooks ?? 0, last: b.field.last, scare: g.has("scarecrows"), birds: !!b.field.crop && CROP[b.field.crop]?.res === "grain" && (b.field.stage === "ripe" || b.field.gdd >= 0.8 * (CROP[b.field.crop]?.gdd ?? 1e9)) } }); this.drawPile(b.uid, (b.x + size) * T, (b.y + size) * T); if (rods && STRUCTURE[b.kind]) drawRod(c, (b.x + size / 2) * T, roofTop(b.y, size) * T + 2, w.bolt?.uid === b.uid && time - this.boltAt < 600); } });
+      items.push({ y: (b.y + size) * T - 1, draw: () => { const site = (b.work ?? 0) > 0; if (site) { c.globalAlpha = 0.25 + 0.6 * siteProgress(b); drawSiteFrame(c, b.x * T, b.y * T, size, siteProgress(b)); } drawBuilding(c, b.kind, b.x * T, b.y * T, size, t, busyBuildings.has(b.uid) || (w.powerUsed.get(b.uid) ?? 0) > 0, { fire: w.fire?.uid === b.uid ? { stage: w.fire.stage, kg: w.fire.kg } : undefined, stock: b.kind === "gasworks" ? g.s.r.gas : b.kind === "library" ? g.s.r.texts : b.kind === "icehouse" ? g.s.iceKg ?? 0 : stock, cone: b.kind === "icehouse" && g.has("yakhchal") && (g.s.loc === "nile" || g.s.loc === "outback" || g.s.loc === "aegean"), pot: b.kind === "potteryard" ? potColor(g.s.loc, g.has) : undefined, glow: b.kind === "glasshouse" && w.glassCoal > 0, wood: b.kind === "camp" && w.surface === "earth" ? { kg: g.s.r.wood, m: g.s.grade.woodM ?? 0.45, shed: g.has("woodsheds") } : undefined, rocketReady, spin: w.powerAvail.get(b.uid) ?? 0, sw: b.machine?.parts.switching, field: b.field && { stage: b.field.stage, grown: b.field.crop && CROP[b.field.crop] ? b.field.gdd / CROP[b.field.crop].gdd : 0, weeds: b.field.weeds, crop: b.field.crop, salt: b.field.ece ?? 0.5, stooks: b.field.stooks ?? 0, last: b.field.last, scare: g.has("scarecrows"), birds: !!b.field.crop && CROP[b.field.crop]?.res === "grain" && (b.field.stage === "ripe" || b.field.gdd >= 0.8 * (CROP[b.field.crop]?.gdd ?? 1e9)) } }); c.globalAlpha = 1; this.drawPile(b.uid, (b.x + size) * T, (b.y + size) * T); if (rods && STRUCTURE[b.kind]) drawRod(c, (b.x + size / 2) * T, roofTop(b.y, size) * T + 2, w.bolt?.uid === b.uid && time - this.boltAt < 600); } });
     }
     // 2026-12-07 restart #4: what the person brings home lies in two heaps by the starting spot
     if (EMPTY && !moon) for (const b of w.buildings) if (b.kind === "camp") {
@@ -919,6 +930,18 @@ export class Renderer {
       const node = w.nodeSeenAt(this.hoverTile.x, this.hoverTile.y);
       // restart: scenery (trees, bushes) gets no ring; a red ring only means "can't gather this yet" once there's something to unlock
       if (node && (!EMPTY || w.canHarvest(node))) { c.strokeStyle = w.canHarvest(node) ? "rgba(255,255,255,.7)" : "rgba(226,103,92,.8)"; c.lineWidth = 1.5; c.beginPath(); c.ellipse((node.x + 0.5) * T, (node.y + 0.85) * T, 13, 5, 0, 0, 7); c.stroke(); }
+    }
+
+    // restart #7 (Z): hover a building going up, or the campfire being laid or lit, and a small progress bar shows under it
+    if (EMPTY && this.hoverTile && !moon) {
+      const hb = w.buildingAt(this.hoverTile.x, this.hoverTile.y);
+      const f = hb && w.fire?.uid === hb.uid ? w.fire : undefined;
+      const prog = hb && (hb.work ?? 0) > 0 ? siteProgress(hb) : f && f.stage === "lay" ? f.work / LAY_MIN : f && f.stage === "cold" && f.need ? f.work / f.need : -1;
+      if (hb && prog >= 0) {
+        const size = BUILDING[hb.kind].size, bw = Math.max(26, size * T * 0.9), bx = (hb.x + size / 2) * T - bw / 2, by = (hb.y + size) * T + 4;
+        c.fillStyle = "rgba(10,12,20,.75)"; c.beginPath(); c.roundRect(bx - 2, by - 2, bw + 4, 8, 4); c.fill();
+        c.fillStyle = f && f.stage === "cold" ? "#ff9a3c" : "#e9c46a"; c.beginPath(); c.roundRect(bx, by, Math.max(2, bw * Math.min(1, prog)), 4, 2); c.fill();
+      }
     }
 
     // v0.75: the fire front: flames licking up, a glow and a drifting plume

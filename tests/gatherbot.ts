@@ -5,22 +5,26 @@ import { describe, it, expect } from "vitest";
 import type { Place } from "./earthplaces";
 import { start } from "./gatherhelp";
 import { fireSpot } from "./firehelp";
+import { shelterSpot } from "./firehelp";
+import { SHELTER } from "../src/world/shelter";
 import type { Colony } from "../src/world/colony";
 
 export function botWeek(c: Colony, days = 7) {
   const w = c.earth, g = c.game;
   let trips = 0, longest = 0, k = 0;
   let firstFire: number | undefined, litAt: number | undefined, litMin = 0, litNight = 0, nightMin = 0;
-  const loads = { sticks: 0, stones: 0 }, busy = new Map<number, number>(), reached = new Set<number>(), levelAt: number[] = [];
+  const spent = { sticks: 0, stones: 0, leaves: 0 }, built: Record<string, number> = {};
+  let sleepMin = 0, roofMin = 0;
+  const loads = { sticks: 0, stones: 0, leaves: 0 }, busy = new Map<number, number>(), reached = new Set<number>(), levelAt: number[] = [];
   for (let t = 0; t < days * 1440; t++) {
     for (const u of w.units) {
       const cx = w.camp.x + 1, cy = w.camp.y + 1;
       const fb = w.fireSpot;
-      if (Math.hypot(u.x - cx, u.y - cy) < 6 || (fb && Math.hypot(u.x - fb.x, u.y - fb.y) < 4)) reached.add(u.id); // at the pile, or asleep round the fire
+      if (Math.hypot(u.x - cx, u.y - cy) < 6 || (fb && Math.hypot(u.x - fb.x, u.y - fb.y) < 4) || w.buildings.some((b) => SHELTER[b.kind] && Math.hypot(u.x - b.x, u.y - b.y) < 2.5)) reached.add(u.id); // at the pile, round the fire, or in a shelter
       if (!u.job && !u.carry && !u.chore) {
         longest = Math.max(longest, busy.get(u.id) ?? 0); busy.set(u.id, 0);
-        if (u.state === "walk" || !reached.has(u.id)) continue; // a newcomer still walking in
-        const type = k++ % 3 === 2 ? "rock" : "deadwood";
+        if (u.state === "walk" || u.state === "sleep" || !reached.has(u.id)) continue; // a newcomer still walking in, or asleep
+        const type = ["deadwood", "deadwood", "rock", "litter"][k++ % 4];
         let best: (typeof w.nodes)[number] | undefined, bd = Infinity;
         for (const n of w.nodes) if (n.type === type && w.canHarvest(n)) { const d = Math.hypot(n.x - cx, n.y - cy) + (w.units.some((o) => o !== u && (o.orderNode === n.id || o.node === n.id)) ? 1e6 : 0); if (d < bd) { bd = d; best = n; } }
         if (best && bd < 1e6) { w.sendTo(u, best); trips++; }
@@ -28,16 +32,24 @@ export function botWeek(c: Colony, days = 7) {
     }
     // restart #6: make the campfire as soon as the pile allows
     if (!w.fire && w.canBuild("campfire")) { const at = fireSpot(c); if (at && w.place("campfire", at.x, at.y)) firstFire = g.s.t; }
-    const f0 = w.fire?.taken ?? 0, s0 = g.s.r.sticks + f0, r0 = g.s.r.stones, l0 = g.s.level;
+    // restart #7: a lean-to once the fire is lit, a hut from 3 people, while anyone sleeps out
+    if (w.fire?.litAt != null && !w.sites.length && w.roofs < w.units.length) {
+      const kind = w.canBuild("hut") && w.buildings.some((b) => b.kind === "leanto") ? "hut" : "leanto";
+      const at = w.canBuild(kind) ? shelterSpot(c, kind) : undefined;
+      if (at && w.place(kind, at.x, at.y)) { const sh = SHELTER[kind].cost; spent.sticks += sh.sticks; spent.stones += sh.stones ?? 0; spent.leaves += sh.leaves; built[kind] ??= g.s.t; }
+    }
+    const f0 = w.fire?.taken ?? 0, s0 = g.s.r.sticks + f0, r0 = g.s.r.stones, v0 = g.s.r.leaves, l0 = g.s.level;
     c.tick(1);
     const f1 = w.fire?.taken ?? 0;
     if (g.s.r.sticks + f1 > s0) loads.sticks += g.s.r.sticks + f1 - s0;
     if (g.s.r.stones > r0) loads.stones += g.s.r.stones - r0;
+    if (g.s.r.leaves > v0) loads.leaves += g.s.r.leaves - v0;
+    if (w.night) { sleepMin += w.units.length; roofMin += w.units.filter((u) => u.roofed).length; }
     if (w.fire?.stage === "lit") { litMin++; litAt ??= g.s.t; if (w.night) litNight++; }
     if (w.night) nightMin++;
     if (g.s.level > l0) levelAt.push(g.s.t);
   }
-  return { trips, longest, loads, sticks: g.s.r.sticks, stones: g.s.r.stones, fireTaken: w.fire?.taken ?? 0, burnt: w.fire?.burnt ?? 0, stonesUsed: w.fire ? 12 : 0, firstFire, litAt, litShare: litMin / (days * 1440), nightLit: nightMin ? litNight / nightMin : 0, tries: w.fire?.tries ?? 0, over: g.s.over, level: g.s.level, people: w.units.length, reached: reached.size, levelAt };
+  return { spent, built, roofs: w.roofs, roofShare: sleepMin ? roofMin / sleepMin : 0, leaves: g.s.r.leaves, trips, longest, loads, sticks: g.s.r.sticks, stones: g.s.r.stones, fireTaken: w.fire?.taken ?? 0, burnt: w.fire?.burnt ?? 0, stonesUsed: w.fire ? 12 : 0, firstFire, litAt, litShare: litMin / (days * 1440), nightLit: nightMin ? litNight / nightMin : 0, tries: w.fire?.tries ?? 0, over: g.s.over, level: g.s.level, people: w.units.length, reached: reached.size, levelAt };
 }
 
 export function botAt(places: Place[]) {
@@ -47,8 +59,11 @@ export function botAt(places: Place[]) {
       const r = botWeek(c, 14);
       expect(r.over).toBeNull();
       expect(r.longest).toBeLessThan(1440); // no trip takes a whole day
-      expect(r.sticks + r.fireTaken).toBeCloseTo(r.loads.sticks, 6); // nothing appears or vanishes: what isn't in the pile went on the fire
-      expect(r.stones + r.stonesUsed).toBeCloseTo(r.loads.stones, 6);
+      expect(r.sticks + r.fireTaken + r.spent.sticks).toBeCloseTo(r.loads.sticks, 6); // nothing appears or vanishes: what isn't in the pile went on the fire or into shelters
+      expect(r.stones + r.stonesUsed + r.spent.stones).toBeCloseTo(r.loads.stones, 6);
+      expect(r.leaves + r.spent.leaves).toBeCloseTo(r.loads.leaves, 6);
+      // restart #7: where there are leaves and wood, a lean-to goes up, and a hut once there are 3 people
+      if (r.loads.leaves >= 200 && r.loads.sticks >= 600) { expect(r.built.leanto).toBeDefined(); expect(r.roofs).toBeGreaterThanOrEqual(2); }
       // restart #6: every camp makes its fire, lights it, and keeps it going through most of the nights
       // (where there's next to no fallen wood, as on the bare Tibetan plateau, there may never be enough for one)
       if (r.loads.sticks >= 60) { expect(r.firstFire).toBeDefined(); expect(r.litAt).toBeDefined(); expect(r.nightLit).toBeGreaterThan(0.5); }
@@ -56,7 +71,7 @@ export function botAt(places: Place[]) {
       expect(r.reached).toBe(r.people); // every newcomer made it to camp
       expect(r.level).toBeGreaterThanOrEqual(3);
       expect(r.levelAt[0] / 1440).toBeGreaterThan(0.4); // level 2 takes a good part of a day or more
-      console.log(`${P.name}: level ${r.level}, ${r.loads.sticks} sticks gathered (${r.levelAt.map((t) => (t / 1440).toFixed(1)).join(", ")} days), ${r.trips} trips, ${r.sticks} sticks, ${r.stones} stones, longest ${r.longest} min · fire made day ${((r.firstFire ?? 0) / 1440).toFixed(1)}, lit day ${((r.litAt ?? 0) / 1440).toFixed(1)} after ${r.tries} tries, ${Math.round(r.burnt)} sticks burnt, lit ${Math.round(r.nightLit * 100)}% of nights`);
+      console.log(`${P.name}: level ${r.level}, ${r.loads.sticks} sticks gathered (${r.levelAt.map((t) => (t / 1440).toFixed(1)).join(", ")} days), ${r.trips} trips, ${r.sticks} sticks, ${r.stones} stones, longest ${r.longest} min · fire made day ${((r.firstFire ?? 0) / 1440).toFixed(1)}, lit day ${((r.litAt ?? 0) / 1440).toFixed(1)} after ${r.tries} tries, ${Math.round(r.burnt)} sticks burnt, lit ${Math.round(r.nightLit * 100)}% of nights · ${r.loads.leaves} leaves, lean-to day ${r.built.leanto != null ? (r.built.leanto / 1440).toFixed(1) : "-"}, hut day ${r.built.hut != null ? (r.built.hut / 1440).toFixed(1) : "-"}, roofs ${r.roofs}, ${Math.round(r.roofShare * 100)}% of nights under a roof`);
     }, 300_000));
   });
 }

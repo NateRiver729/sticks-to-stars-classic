@@ -2,7 +2,7 @@
 // so the tech tree, production chains and missions can grow without touching the engine.
 
 export type ResourceId =
-  | "sticks" | "stones" | "fiber" | "food" | "knowledge" | "wood" | "clay" | "bricks"
+  | "sticks" | "stones" | "leaves" | "fiber" | "food" | "knowledge" | "wood" | "clay" | "bricks"
   | "ore" | "metal" | "coal" | "steel" | "oil" | "fuel" | "plastic" | "chips" | "parts"
   | "regolith" | "ice" | "oxygen" | "water" | "helium3"
   | "copperore" | "tinore" | "leadore"
@@ -32,7 +32,7 @@ export interface Era {
 }
 
 export type NodeType =
-  | "deadwood" | "rock" | "grass" | "berry" | "nut" | "roots" | "hive" | "tree" | "clay" | "ore" | "coal" | "oil"
+  | "deadwood" | "litter" | "rock" | "grass" | "berry" | "nut" | "roots" | "hive" | "tree" | "clay" | "ore" | "coal" | "oil"
   | "regolith" | "ice" | "ilmenite" | "helium3"
   | "coppervein" | "galena" | "tinlode" | "placer"
   | "game" | "fish" | "flint"

@@ -5,12 +5,14 @@
 import { Tile } from "./map";
 
 /** sticks in one armful, stones in one trip */
-export const LOAD_OF: Record<string, number> = { deadwood: 20, rock: 3 };
+export const LOAD_OF: Record<string, number> = { deadwood: 20, rock: 3, litter: 10 };
+/** restart #7: one "leaves" is about half a kilo of dry leaf litter; an armful scraped together is about 5 kg */
+export const LEAF_KG = 0.5;
 /** game minutes to pick up one load, searching the ground round the spot: about a quarter hour for an 8 kg
  *  armful of dry wood in good woodland (roughly 30 kg an hour by hand), less for a few stones */
-export const PICK_MIN: Record<string, number> = { deadwood: 15, rock: 10 };
+export const PICK_MIN: Record<string, number> = { deadwood: 15, rock: 10, litter: 12 };
 /** what lies at one spot when nobody has been there: sticks of fallen wood, loose stones */
-export const SPOT_STOCK: Record<string, [number, number]> = { deadwood: [60, 120], rock: [6, 15] };
+export const SPOT_STOCK: Record<string, [number, number]> = { deadwood: [60, 120], rock: [6, 15], litter: [40, 100] };
 /** Fallen wood builds back from branches the wind brings down: coarse woody debris falls at roughly 1-2 t a
  *  hectare a year in temperate woodland, about 40 sticks a year on the patch one spot stands for. Per game minute. */
 export const DEADWOOD_REGROW = 40 / (365 * 1440);
@@ -33,6 +35,6 @@ export function groundDrag(tile: number, snow: boolean) {
 
 /** 2026-12-08 restart #5 (v0.0.5): everything people do earns experience (Z: "all things your characters can do
  *  get a certain amount of XP"), and each level needs half as much again as the one before */
-export const XP = { pickSticks: 10, pickStones: 8, home: 10, per100m: 1, perHectareSeen: 1, layFire: 20, drillTry: 5, fireLit: 25, feedStick: 1 };
+export const XP = { pickSticks: 10, pickStones: 8, home: 10, per100m: 1, perHectareSeen: 1, layFire: 20, drillTry: 5, fireLit: 25, feedStick: 1, pickLeaves: 6, buildHour: 10, builtLeanto: 30, builtHut: 80, roofNight: 3 };
 export const XP_FIRST = 800, XP_GROWTH = 1.8;
 export const xpToNext = (level: number) => Math.round(XP_FIRST * Math.pow(XP_GROWTH, level - 1));

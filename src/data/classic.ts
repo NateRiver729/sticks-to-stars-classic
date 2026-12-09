@@ -2,6 +2,7 @@
 // in Classic mode, returns only what the first version had, rewired to the original prerequisites.
 import { CLASSIC, EMPTY } from "../core/mode";
 import { FIRE_COST } from "../world/fire";
+import { SHELTER } from "../world/shelter";
 import type { Building, Job, MissionDef, Tech } from "./types";
 import type { Part } from "./parts";
 
@@ -51,7 +52,7 @@ const JOB_EDIT: Record<string, Partial<Job>> = {
 export function classicJobs(list: Job[]): Job[] {
   if (!CLASSIC) return list;
   // 2026-12-07 restart #4: one person gathers fallen sticks and loose stones, one trip per click
-  if (EMPTY) return list.filter((j) => j.id === "gatherer").map((j) => ({ ...j, verb: "Gather sticks and stones", nodes: ["deadwood", "rock"], outputs: { sticks: 1, stones: 1 }, finds: undefined }));
+  if (EMPTY) return list.filter((j) => j.id === "gatherer").map((j) => ({ ...j, verb: "Gather sticks, stones and leaves", nodes: ["deadwood", "rock", "litter"], outputs: { sticks: 1, stones: 1, leaves: 1 }, finds: undefined }));
   return list.filter((j) => j.surface === "earth" && j.id in JOB_EDIT).map((j) => {
     const e = { ...j, ...JOB_EDIT[j.id] };
     if (e.inputs) e.inputs = amounts(e.inputs);
@@ -65,7 +66,10 @@ const CLASSIC_BUILDINGS = new Set(["camp", "stockpile", "leanto", "campfire", "h
 export function classicBuildings(list: Building[]): Building[] {
   if (!CLASSIC) return list;
   // the restart keeps only the camp: the spot on the map the first person starts from (not buildable, holds nothing)
-  if (EMPTY) return list.filter((b) => b.id === "camp" || b.id === "campfire").map((b) => b.id === "camp"
+  if (EMPTY) return list.filter((b) => b.id === "camp" || b.id === "campfire" || b.id === "leanto" || b.id === "hut").map((b) => b.id === "leanto" || b.id === "hut"
+    // restart #7: shelter, built by whoever is free near the fire
+    ? ({ ...b, requires: undefined, needsBuilding: undefined, cost: { ...SHELTER[b.id].cost }, housing: SHELTER[b.id].sleeps, max: undefined, description: b.id === "leanto" ? "A ridge pole on two forked sticks, branches leaned against it and leaf litter piled on. Sleeps 2, about 4 °C warmer and dry. About 3 hours to build, close to the fire." : "A dome of bent poles thatched with brush, its base held down with stones. Sleeps 4, about 8 °C warmer and dry. About 12 hours of work; several people can build together." })
+    : b.id === "camp"
     ? ({ ...b, name: "Starting spot", description: "Where the first person starts, and where the sticks and stones are piled.", cost: {} })
     // restart #6: the first thing people make, a ring of stones and a stack of kindling by the pile, lit with a hand drill
     : ({ ...b, requires: undefined, workBoost: undefined, capacity: 0, cost: { ...FIRE_COST }, max: 1, description: "A ring of stones and kindling by the pile, lit with a hand drill. It burns about 4 sticks an hour; its light lets people gather close by after dark, and sleeping by it keeps the night's cold out." }));

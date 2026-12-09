@@ -195,12 +195,13 @@ function rawPatch(E: Earth, o: Origin, ox: number, oy: number, w: number, h: num
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
     const i = y * w + x, t = tiles[i], gx = ox + x, gy = oy + y, p = hash(gx, gy, 50), k = tint[i];
     if (k === Tint.Snow) continue;
-    if (t === Tile.Forest) { if (p < 0.42) put("tree", x, y, gx, gy); else if (p < 0.47) put("deadwood", x, y, gx, gy); else if (p < 0.5) put("berry", x, y, gx, gy); }
+    if (t === Tile.Forest) { if (p < 0.42) put("tree", x, y, gx, gy); else if (p < 0.47) put("deadwood", x, y, gx, gy); else if (p < 0.5) put("berry", x, y, gx, gy); else if (p < 0.54) put("litter", x, y, gx, gy); }
     else if (t === Tile.Grass) {
       const tree = coarse(gx, gy, "tree") / 100;
       if (p < 0.016) put("grass", x, y, gx, gy); else if (p < 0.024 && k !== Tint.Desert) put("berry", x, y, gx, gy); else if (p < 0.03) put("rock", x, y, gx, gy);
       else if (p < 0.03 + 0.03 * tree) put("tree", x, y, gx, gy);
       else if (p < 0.03 + 0.036 * tree) put("deadwood", x, y, gx, gy); // a fallen limb under the odd tree out in the open
+      else if (p < 0.03 + 0.042 * tree && k !== Tint.Desert) put("litter", x, y, gx, gy); // restart #7: leaves drifted under it
     } else if (t === Tile.Hill) { if (p < 0.1) put("rock", x, y, gx, gy); }
     else if (t === Tile.Sand && k === Tint.Desert && p < 0.006) put("rock", x, y, gx, gy);
   }

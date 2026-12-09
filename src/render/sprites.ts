@@ -279,6 +279,12 @@ export function drawNode(c: C, type: string, x: number, y: number, scale: number
       if (autumn && Math.sin(t * 0.7 + r * 50) > 0.985) circle(c, x + 4 * k + sway, cy + 10 * k + (t * 20 % 10), 1.2 * k, pal[1]); // a falling leaf
       return;
     }
+    case "litter": { // restart #7: a drift of dry leaves on the ground, browner in winter, a few bright ones in autumn
+      const k = s * (0.55 + 0.45 * frac), pal = scene.season === 2 ? ["#b8732a", "#c9902f", "#9a5a22", "#d4a43c"] : scene.season === 3 ? ["#7a5a3a", "#6a4c30", "#8a6a48", "#5c4228"] : ["#8a6a3c", "#9c7a44", "#6f5a34", "#a8884c"];
+      c.fillStyle = "rgba(60,40,20,.25)"; c.beginPath(); c.ellipse(x, y - 4, 12 * k, 4.5 * k, 0, 0, 7); c.fill();
+      for (let i = 0; i < 16; i++) { const a = i * 2.4, r = (i % 5) * 2.2 * k; c.fillStyle = pal[i % 4]; c.beginPath(); c.ellipse(x + Math.cos(a) * r * 1.4, y - 5 - Math.sin(a) * r * 0.5 - (i % 3) * k, 2.6 * k, 1.4 * k, a, 0, 7); c.fill(); }
+      return;
+    }
     case "deadwood": {
       shadow(c, x, y - 4, 11 * s);
       c.lineCap = "round";

@@ -164,6 +164,7 @@ function wireSurvival(w: World) {
   w.onSample = () => sfx("coin", 0.4);
   w.onFire = (what) => { const b = w.fireSpot; if (!b) return; const cam = renderer.cam, d = Math.hypot(b.x * T - cam.x, b.y * T - cam.y), near = d < 900 / cam.zoom; if (!near) return; const k = Math.min(1, cam.zoom / 2);
     if (what === "lit") { sfx("ignite", k); } else if (what === "fail") sfx("fizzle", k); else if (what === "fed") sfx("drop", k * 0.6); else if (what === "laid") sfx("build", k * 0.7); else if (what === "out") sfx("fizzle", k * 0.6); };
+  w.onBuilt = (b) => { sfx("build"); stinger("build"); notes.push("construction", `${BUILDING[b.kind].name} built`, when(), { surface: "earth", x: b.x, y: b.y }, false); };
   w.onDeliver = (u) => { const cam = renderer.cam, d = Math.hypot(u.x * T - cam.x, u.y * T - cam.y); if (d < 600 / cam.zoom) sfx("drop", Math.min(1, cam.zoom / 2) * 0.9); };
   w.onFind = (u, n) => { sfx("coin", 0.7); notes.push("discovery", `${u.name} found a buried ${NODE_KIND[n.type].name.toLowerCase()}.`, when(), { surface: w.surface, x: n.x, y: n.y }); event("find", `${u.name} found ore`); };
 }
@@ -564,14 +565,15 @@ function workSounds(dt: number) {
   if (workT > 0 || speed === 0) return;
   workT = 0.35 + Math.random() * 0.5;
   const w = world(), cam = renderer.cam;
-  const near = w.units.filter((u) => (u.state === "work" || (u.state === "chore" && u.chore === "light") || (u.state === "station" && (u.job === "weaver" || u.job === "tanner"))) && Math.hypot(u.x * T - cam.x, u.y * T - cam.y) < 500 / cam.zoom);
+  const near = w.units.filter((u) => (u.state === "work" || (u.state === "chore" && (u.chore === "light" || u.chore === "build")) || (u.state === "station" && (u.job === "weaver" || u.job === "tanner"))) && Math.hypot(u.x * T - cam.x, u.y * T - cam.y) < 500 / cam.zoom);
   if (!near.length) return;
   const u = near[Math.floor(Math.random() * near.length)];
-  if (u.chore === "light") { sfx("drill", Math.min(1, cam.zoom / 2) * 0.8); return; } // restart #6: the hand drill rasping on the hearth board
+  if (u.chore === "light") { sfx("drill", Math.min(1, cam.zoom / 2) * 0.8); return; }
+  if (u.chore === "build") { sfx(Math.random() < 0.5 ? "snap" : "drop", Math.min(1, cam.zoom / 2) * 0.6); return; } // restart #7: poles going up, brush piled on // restart #6: the hand drill rasping on the hearth board
   const job = u.job ?? "";
   const vol = Math.min(1, cam.zoom / 2) * 0.8;
   const stone = job === "gatherer" && u.node != null && w.nodes.find((n) => n.id === u.node)?.type;
-  sfx(job === "fisher" ? "splash" : job === "hunter" ? "spear" : job === "weaver" ? "loom" : job === "tanner" ? "scrape" : stone === "deadwood" ? "snap" : stone === "flint" || stone === "rock" ? "knap" : stone === "grass" ? "scrape" : job === "woodcutter" ? "chop" : ["miner", "coalminer", "moonminer", "iceminer", "gatherer"].includes(job) ? "pick" : "dig", vol);
+  sfx(job === "fisher" ? "splash" : job === "hunter" ? "spear" : job === "weaver" ? "loom" : job === "tanner" ? "scrape" : stone === "deadwood" ? "snap" : stone === "litter" ? "scrape" : stone === "flint" || stone === "rock" ? "knap" : stone === "grass" ? "scrape" : job === "woodcutter" ? "chop" : ["miner", "coalminer", "moonminer", "iceminer", "gatherer"].includes(job) ? "pick" : "dig", vol);
 }
 
 // ---------- screens: main menu, pause, settings, saves, stats ----------
