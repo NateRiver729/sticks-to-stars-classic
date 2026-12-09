@@ -20,9 +20,10 @@ import type { Game } from "./game";
 import { CHAPTERS, MILESTONES, QUEST_NAMES } from "../data/questnames";
 import { MAIN_TECHS } from "./mainline";
 import { bodiesKnown } from "./sky";
+import { FIRST_HOUR } from "./firsthour";
 
 /** what quests measure against, worked out once per check */
-export interface QuestCtx { g: Game; jobs: Record<string, number>; kW: number; /** "kind:slot:option" for every part fitted somewhere */ parts: Set<string>; /** share of Earth seen, 0..1 */ explored?: number }
+export interface QuestCtx { /** restart #9: roofs to sleep under */ roofs?: number; g: Game; jobs: Record<string, number>; kW: number; /** "kind:slot:option" for every part fitted somewhere */ parts: Set<string>; /** share of Earth seen, 0..1 */ explored?: number }
 export interface QuestDef {
   id: string;
   /** era, 0 = Survival */
@@ -41,6 +42,13 @@ export interface QuestDef {
   reward?: Partial<Record<ResourceId, number>>;
   /** drawn as lines in the book but not required (hand-made pages show the way through) */
   links?: string[];
+  /** 2026-12-09 restart #9: XP given when done (the restart's only reward), why it matters, a side quest, and
+   *  what clicking it in What now does ("node:deadwood", "build:leanto", "fire", "far", "level") */
+  xp?: number;
+  icon?: string;
+  why?: string;
+  side?: boolean;
+  act?: string;
 }
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -239,7 +247,7 @@ for (const d of QUESTS_RAW) {
 }
 for (const d of QUESTS_RAW) if (d.id.startsWith("prep:")) { const t = QUESTS_RAW.find((x) => x.id === `tech:${d.id.slice(5)}`); if (t?.task) { d.task = d.title; d.title = `Gather for ${t.title}`; } }
 
-export const QUESTS: QuestDef[] = EMPTY ? [] : noMastery(QUESTS_RAW);
+export const QUESTS: QuestDef[] = EMPTY ? FIRST_HOUR : noMastery(QUESTS_RAW);
 export const QUEST = Object.fromEntries(QUESTS.map((x) => [x.id, x])) as Record<string, QuestDef>;
 export const QUEST_GROUPS = [...new Set(QUESTS.map((x) => x.group))];
 /** the quests each quest opens */
@@ -263,6 +271,7 @@ export function checkQuests(c: QuestCtx): QuestDef[] {
       if (d.measure(c) >= d.goal) {
         s.quests[d.id] = s.t; done.push(d); more = true;
         for (const [k, v] of Object.entries(d.reward ?? {})) s.r[k as ResourceId] = (s.r[k as ResourceId] ?? 0) + v!;
+        if (d.xp) c.g.gainXP(d.xp);
       }
     }
     if (!more) break;

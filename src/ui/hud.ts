@@ -57,7 +57,9 @@ import { Codex } from "./codex";
 import { Almanac } from "./almanac";
 import { Planner, type PlannerTab } from "./planner";
 import { nextGoal } from "../game/mainline";
-import { QUEST, isDone, isOpen, progress } from "../game/questbook";
+import { QUEST, QUESTS, isDone, isOpen, progress } from "../game/questbook";
+import { MAIN_LINE } from "../game/firsthour";
+import { IDEAS, ideaProgress, nextIdea } from "../world/ideas";
 import { currentPage, prestigeOf } from "../game/questpages";
 import { PeriodicTable } from "./ptable";
 import { DAY, growthAt, locationOf, moment, MONTHS } from "../core/calendar";
@@ -212,6 +214,9 @@ export class Hud {
     this.goalsP.body.addEventListener("click", (e) => {
       const el = (e.target as HTMLElement).closest<HTMLElement>("[data-goal]"); if (!el) return;
       const [k, id] = el.dataset.goal!.split(":");
+      if (k === "qa") { this.questAct(el.dataset.goal!.slice(3)); return; }
+      if (k === "ideas") { this.act.tech(""); return; }
+      if (k === "fire") { const b = this.w.fireSpot; if (b) this.act.lookAt(b.x + 0.5, b.y + 0.5); return; }
       if (k === "quest") this.act.quest(el.dataset.goal!.slice(6));
       else if (k === "tech") this.act.tech(id);
       else if (k === "build") this.act.place(id);
@@ -420,7 +425,7 @@ export class Hud {
     this.renderGoals();
     this.renderNext();
     const affordable = TECHS.filter((t) => g.techAvailable(t.id) && g.canAfford(t.cost)).length;
-    $("techbadge").textContent = affordable ? String(affordable) : "";
+    $("techbadge").textContent = EMPTY ? `${IDEAS.filter((i) => g.has(i.id)).length}/${IDEAS.length}` : affordable ? String(affordable) : "";
     $("missionbadge").textContent = s.missions.length ? String(s.missions.length) : "";
     const idleEarth = this.c.earth.idleWorkers, idleMoon = this.c.moon?.idleWorkers ?? 0;
     $("earthbadge").textContent = idleEarth ? String(idleEarth) : "";
@@ -752,7 +757,8 @@ export class Hud {
   }
   private renderGoals() {
     if (!this.goalsP.st.open || this.goalsP.st.collapsed) return;
-    const w = this.w, g = this.g, s = g.s, goals: { icon: string; text: string; sub?: string; act?: string; pct?: number }[] = [];
+    const w = this.w, g = this.g, s = g.s, goals: { icon: string; text: string; sub?: string; act?: string; pct?: number; big?: boolean }[] = [];
+    if (EMPTY) { this.emptyGoals(goals); this.paintGoals(goals); return; }
     const idle = w.workers.filter((u) => !u.job).length;
     if (!EMPTY && g.foodDays < 5 && !w.workers.some((u) => u.job === "forager" || u.job === "farmer" || u.job === "herder")) goals.push({ icon: "🍓", text: "Get some food coming in", sub: `Click a ${floraOf(s.loc).name.toLowerCase()} to send someone`, act: "node:berry" });
     // v0.44: the lean season coming, while people still live off the wild
@@ -815,7 +821,10 @@ export class Hud {
       const n = d.goal > 1 ? `${num(Math.min(d.goal, d.measure(ctx)))}/${num(d.goal)} · ` : "";
       goals.push({ icon: d.reward ? "🎁" : "📜", text: d.title, sub: `${"★".repeat(prestigeOf(id))} ${d.task ? `${d.task} · ` : ""}${n}${page.title}${d.desc ? ` · ${d.desc.split(/(?<=\.) /)[0]}` : ""}`, act: `quest:${id}`, pct });
     }
-    const html = goals.slice(0, GOALS_MAX).map((x) => `<button type="button" class="goal" ${x.act ? `data-goal="${x.act}"` : ""}><span class="gi">${x.icon}</span><span class="gt"><b>${esc(x.text)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ""}${x.pct !== undefined && x.pct < 1 ? `<i class="gbar"><i style="width:${(x.pct * 100).toFixed(0)}%"></i></i>` : ""}</span></button>`).join("") || `<p class="hint">Nothing urgent. Explore the tech tree or the solar system.</p>`;
+    this.paintGoals(goals);
+  }
+  private paintGoals(goals: { icon: string; text: string; sub?: string; act?: string; pct?: number; big?: boolean }[]) {
+    const html = goals.slice(0, GOALS_MAX).map((x) => `<button type="button" class="goal${x.big ? " big" : ""}" ${x.act ? `data-goal="${x.act}"` : ""}><span class="gi">${x.icon}</span><span class="gt"><b>${esc(x.text)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ""}${x.pct !== undefined && x.pct < 1 ? `<i class="gbar"><i style="width:${(x.pct * 100).toFixed(0)}%"></i></i>` : ""}</span></button>`).join("") || `<p class="hint">Nothing urgent. Explore the tech tree or the solar system.</p>`;
     const el = document.getElementById("goals");
     if (!el || el.dataset.k === html) return;
     el.dataset.k = html;
@@ -1025,6 +1034,52 @@ export class Hud {
     const canPaste = this.clipboard && this.clipboard.startsWith(b.kind + ":");
     box.innerHTML = `<div class="row-between"><span class="sub">${def.description}${facts ? ` ${facts}.` : ""}</span><button type="button" data-close="1" class="icon" aria-label="Close">✕</button></div>${body}
       <div class="row-gap bacts">${cap && jobs.length ? `<button type="button" data-bact="copy" data-tip="text:Copy how many people work here (${pretty(keyFor("copy"))})">Copy staffing</button><button type="button" data-bact="paste" ${canPaste ? "" : "disabled"} data-tip="text:Fill this building the same way (${pretty(keyFor("paste"))})">Paste</button>` : ""}${cap && jobs.length && w.buildings.filter((x) => x.kind === b.kind).length > 1 ? `<button type="button" data-bact="fillall" data-tip="text:Put free people into every ${def.name.toLowerCase()} until they're full">Fill every ${def.name.toLowerCase()}</button>` : ""}<span class="grow"></span><a data-cx="bld:${b.kind}" class="cx-link">Encyclopedia</a>${def.max !== 0 ? `<button type="button" class="danger" data-bact="demolish" data-tip="text:Take it down and get half the materials back (${pretty(keyFor("demolish"))}). Undo gives everything back.">Demolish</button>` : ""}</div>`;
+  }
+
+  /** restart #8: What now. One big goal from the quest line, with exact numbers and a bar, and up to two small
+   *  ones: what needs seeing to right now (the fire, the night's wood, someone stiff, a building going up). */
+  private emptyGoals(out: { icon: string; text: string; sub?: string; act?: string; pct?: number; big?: boolean }[]) {
+    const g = this.g, ctx = this.c.questCtx();
+    const id = MAIN_LINE.find((q) => !isDone(g, q));
+    if (id) {
+      const d = QUEST[id], v = Math.min(d.goal, d.measure(ctx)), step = MAIN_LINE.indexOf(id) + 1;
+      out.push({ big: true, icon: "📜", text: d.title, sub: `${d.task}${d.goal > 1 ? ` · ${num(Math.floor(v))} of ${num(d.goal)}` : ""} · +${d.xp} XP · step ${step} of ${MAIN_LINE.length}. ${d.desc.split(/(?<=\.) /)[0]}`, act: `qa:${id}`, pct: progress(ctx, d) });
+    } else {
+      const left = QUESTS.filter((q) => q.side && !isDone(g, q.id)).length;
+      out.push({ big: true, icon: "🏕️", text: "The first hour is done", sub: left ? `${left} side quest${left === 1 ? "" : "s"} left in the chapter. Click to open the quest book.` : "Every quest in the chapter is done. The next chapter comes with a later update.", act: "quest:h:hut" });
+    }
+    const small = this.fireGoals().filter((x) => !/^Gather sticks and stones|^Gather for a campfire|^Make a campfire/.test(x.text) && !(x.text === "The campfire is burning" && this.w.fireHours > 1.5));
+    const idea = nextIdea(g);
+    if (idea && small.length < 2) small.push({ icon: idea.icon, text: `Next idea: ${idea.name}`, sub: `${idea.how}${idea.goal > 1 ? ` (${num(Math.floor(Math.min(idea.goal, idea.measure(g))))} of ${num(idea.goal)})` : ""}. Click for the tech tree.`, act: "ideas:", pct: ideaProgress(g, idea) });
+    for (const x of small.slice(0, 2)) out.push(x);
+  }
+  /** restart #8: clicking a quest in What now does the obvious thing */
+  private questAct(id: string) {
+    const d = QUEST[id], w = this.w, act = d?.act ?? "";
+    const [k, a] = act.split(":");
+    const near = (types: string[], minTiles = 0) => {
+      const c = w.camp; let best: { x: number; y: number } | undefined, bd = Infinity;
+      for (const n of w.nodes) { if (!types.includes(n.type) || !w.canHarvest(n) || !w.isSeen(n.x, n.y)) continue; const dd = Math.hypot(n.x - c.x, n.y - c.y); if (dd >= minTiles && dd < bd) { bd = dd; best = n; } }
+      return best;
+    };
+    const look = (p?: { x: number; y: number }) => { if (!p) return false; this.act.lookAt(p.x + 0.5, p.y + 0.5); this.r.flashTile(p.x, p.y); return true; };
+    if (k === "node") { if (!look(near([a]))) this.act.quest(id); return; }
+    if (k === "far") { if (!look(near(["deadwood", "rock", "litter"], 50))) this.act.quest(id); return; }
+    if (k === "build") {
+      if (w.canBuild(a)) { this.act.place(a); return; }
+      const cost = w.buildCost(a) as Record<string, number>, r = this.g.s.r as Record<string, number>;
+      const short = Object.keys(cost).find((x) => (r[x] ?? 0) < cost[x]);
+      if (short && look(near([short === "sticks" ? "deadwood" : short === "stones" ? "rock" : "litter"]))) return;
+      this.act.quest(id); return;
+    }
+    if (k === "fire") {
+      const b = w.fireSpot;
+      if (b) { look(b); return; }
+      if (w.canBuild("campfire")) { this.act.place("campfire"); return; }
+      if (!this.g.has("r_fire")) { look(near(["deadwood"])); return; }
+      look(near([(this.g.s.r.stones ?? 0) < FIRE_COST.stones ? "rock" : "deadwood"])); return;
+    }
+    this.act.quest(id);
   }
 
   /** restart #6: what the goals panel says about the pile and the campfire */

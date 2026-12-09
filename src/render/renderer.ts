@@ -84,6 +84,9 @@ export class Renderer {
   private terrain: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   hoverTile: { x: number; y: number } | null = null;
+  /** restart #8: a tile What now pointed at, ringed for a few seconds */
+  private pointAt: { x: number; y: number; at: number } | null = null;
+  flashTile(x: number, y: number) { this.pointAt = { x, y, at: performance.now() }; }
   placing: string | null = null;
   /** road tool: "gravel", "paved" or "remove" */
   road: string | null = null;
@@ -932,6 +935,12 @@ export class Renderer {
       if (node && (!EMPTY || w.canHarvest(node))) { c.strokeStyle = w.canHarvest(node) ? "rgba(255,255,255,.7)" : "rgba(226,103,92,.8)"; c.lineWidth = 1.5; c.beginPath(); c.ellipse((node.x + 0.5) * T, (node.y + 0.85) * T, 13, 5, 0, 0, 7); c.stroke(); }
     }
 
+    // restart #8: the spot What now pointed at pulses for 3 seconds
+    if (this.pointAt && !moon) {
+      const k = (performance.now() - this.pointAt.at) / 3000;
+      if (k >= 1) this.pointAt = null;
+      else { const p = (performance.now() / 400) % 1, x = (this.pointAt.x + 0.5) * T, y = (this.pointAt.y + 0.6) * T; c.strokeStyle = `rgba(255,214,120,${(1 - k) * (1 - p)})`; c.lineWidth = 2.5; c.beginPath(); c.ellipse(x, y, 10 + p * 22, 5 + p * 10, 0, 0, 7); c.stroke(); c.strokeStyle = `rgba(255,214,120,${1 - k})`; c.lineWidth = 2; c.beginPath(); c.ellipse(x, y, 14, 6, 0, 0, 7); c.stroke(); }
+    }
     // restart #7 (Z): hover a building going up, or the campfire being laid or lit, and a small progress bar shows under it
     if (EMPTY && this.hoverTile && !moon) {
       const hb = w.buildingAt(this.hoverTile.x, this.hoverTile.y);

@@ -161,6 +161,8 @@ export interface GameState {
   made?: Partial<Record<string, number>>;
   /** quests finished, by id, with when */
   quests?: Record<string, number>;
+  /** 2026-12-09 restart #8–#12: things people have done, counted for ideas and quests (see world/ideas.ts) */
+  feats?: Record<string, number>;
   /** amounts made by each recipe, for the quest book */
   byRecipe?: Record<string, number>;
   /** the most of each resource made in one day, and the running count for today */

@@ -1,4 +1,5 @@
 // Helpers for the restart #4 gathering tests.
+import { IDEAS } from "../src/world/ideas";
 import { testEarth } from "./earthdata";
 import { Game, freshState } from "../src/game/game";
 import { Colony } from "../src/world/colony";
@@ -22,3 +23,5 @@ export function trip(c: Colony, n: { x: number; y: number }, max = 600) {
   return Infinity;
 }
 
+/** restart #10: a start where every first-era idea is already had (for tests of the things they open) */
+export const startKnowing = (lat: number, lon: number, seed = 1) => { const r = start(lat, lon, seed); for (const i of IDEAS) r.g.s.techs[i.id] = 0; return r; };

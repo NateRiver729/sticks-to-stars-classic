@@ -7,7 +7,19 @@ import { start } from "./gatherhelp";
 import { fireSpot } from "./firehelp";
 import { shelterSpot } from "./firehelp";
 import { SHELTER } from "../src/world/shelter";
-import type { Colony } from "../src/world/colony";
+import { Colony } from "../src/world/colony";
+import { Game, migrate } from "../src/game/game";
+import { rng } from "../src/world/map";
+import { MAIN_LINE } from "../src/game/firsthour";
+import { isDone } from "../src/game/questbook";
+
+/** restart #11: save the game the way the app does (JSON), load it back, and check it comes back exactly */
+export function roundTrip(c: Colony) {
+  const p = JSON.parse(JSON.stringify({ game: c.game.s, colony: c.serialize() }));
+  const g2 = new Game(migrate(p.game), rng(1)), c2 = new Colony(g2, p.colony.earth.seed, p.colony);
+  const again = JSON.parse(JSON.stringify({ game: g2.s, colony: c2.serialize() }));
+  return { same: JSON.stringify(again) === JSON.stringify(p), a: p, b: again, c2 };
+}
 
 export function botWeek(c: Colony, days = 7) {
   const w = c.earth, g = c.game;
@@ -15,6 +27,7 @@ export function botWeek(c: Colony, days = 7) {
   let firstFire: number | undefined, litAt: number | undefined, litMin = 0, litNight = 0, nightMin = 0;
   const spent = { sticks: 0, stones: 0, leaves: 0 }, built: Record<string, number> = {};
   let sleepMin = 0, roofMin = 0;
+  const quests: Record<string, number> = {}; let saves = 0, badSave = "";
   const loads = { sticks: 0, stones: 0, leaves: 0 }, busy = new Map<number, number>(), reached = new Set<number>(), levelAt: number[] = [];
   for (let t = 0; t < days * 1440; t++) {
     for (const u of w.units) {
@@ -48,8 +61,14 @@ export function botWeek(c: Colony, days = 7) {
     if (w.fire?.stage === "lit") { litMin++; litAt ??= g.s.t; if (w.night) litNight++; }
     if (w.night) nightMin++;
     if (g.s.level > l0) levelAt.push(g.s.t);
+    // restart #9/#11: note when each main quest is done, and save + load right then
+    for (const q of MAIN_LINE) if (quests[q] == null && isDone(g, q)) {
+      quests[q] = g.s.t; saves++;
+      const rt = roundTrip(c);
+      if (!rt.same && !badSave) { const A = JSON.stringify(rt.a), B = JSON.stringify(rt.b); let i = 0; while (A[i] === B[i]) i++; badSave = `${q}: …${A.slice(Math.max(0, i - 80), i + 80)}… vs …${B.slice(Math.max(0, i - 80), i + 80)}…`; }
+    }
   }
-  return { spent, built, roofs: w.roofs, roofShare: sleepMin ? roofMin / sleepMin : 0, leaves: g.s.r.leaves, trips, longest, loads, sticks: g.s.r.sticks, stones: g.s.r.stones, fireTaken: w.fire?.taken ?? 0, burnt: w.fire?.burnt ?? 0, stonesUsed: w.fire ? 12 : 0, firstFire, litAt, litShare: litMin / (days * 1440), nightLit: nightMin ? litNight / nightMin : 0, tries: w.fire?.tries ?? 0, over: g.s.over, level: g.s.level, people: w.units.length, reached: reached.size, levelAt };
+  return { quests, saves, badSave, ideas: Object.keys(g.s.techs).filter((k) => k.startsWith("r_")), stuck: c.earth.units.filter((u) => u.state === "walk" && !u.path?.length).length, spent, built, roofs: w.roofs, roofShare: sleepMin ? roofMin / sleepMin : 0, leaves: g.s.r.leaves, trips, longest, loads, sticks: g.s.r.sticks, stones: g.s.r.stones, fireTaken: w.fire?.taken ?? 0, burnt: w.fire?.burnt ?? 0, stonesUsed: w.fire ? 12 : 0, firstFire, litAt, litShare: litMin / (days * 1440), nightLit: nightMin ? litNight / nightMin : 0, tries: w.fire?.tries ?? 0, over: g.s.over, level: g.s.level, people: w.units.length, reached: reached.size, levelAt };
 }
 
 export function botAt(places: Place[]) {
@@ -67,11 +86,15 @@ export function botAt(places: Place[]) {
       // restart #6: every camp makes its fire, lights it, and keeps it going through most of the nights
       // (where there's next to no fallen wood, as on the bare Tibetan plateau, there may never be enough for one)
       if (r.loads.sticks >= 60) { expect(r.firstFire).toBeDefined(); expect(r.litAt).toBeDefined(); expect(r.nightLit).toBeGreaterThan(0.5); }
+      // restart #9: the first chapter is played to its end wherever there's wood and leaves enough, every step saved and loaded back exactly
+      expect(r.badSave).toBe("");
+      if (r.loads.leaves >= 200 && r.loads.sticks >= 600) { expect(r.quests["h:hut"]).toBeDefined(); expect(r.ideas.length).toBeGreaterThanOrEqual(5); }
+      if (r.loads.sticks >= 60) expect(r.quests["h:fire"]).toBeDefined();
       expect(r.people).toBe(r.level); // one person a level
       expect(r.reached).toBe(r.people); // every newcomer made it to camp
       expect(r.level).toBeGreaterThanOrEqual(3);
-      expect(r.levelAt[0] / 1440).toBeGreaterThan(0.4); // level 2 takes a good part of a day or more
-      console.log(`${P.name}: level ${r.level}, ${r.loads.sticks} sticks gathered (${r.levelAt.map((t) => (t / 1440).toFixed(1)).join(", ")} days), ${r.trips} trips, ${r.sticks} sticks, ${r.stones} stones, longest ${r.longest} min · fire made day ${((r.firstFire ?? 0) / 1440).toFixed(1)}, lit day ${((r.litAt ?? 0) / 1440).toFixed(1)} after ${r.tries} tries, ${Math.round(r.burnt)} sticks burnt, lit ${Math.round(r.nightLit * 100)}% of nights · ${r.loads.leaves} leaves, lean-to day ${r.built.leanto != null ? (r.built.leanto / 1440).toFixed(1) : "-"}, hut day ${r.built.hut != null ? (r.built.hut / 1440).toFixed(1) : "-"}, roofs ${r.roofs}, ${Math.round(r.roofShare * 100)}% of nights under a roof`);
+      expect(r.levelAt[0] / 1440).toBeGreaterThan(0.3); // level 2 takes a good part of a day (quest XP since v0.0.8 brings it a little sooner)
+      console.log(`${P.name}: level ${r.level}, ${r.loads.sticks} sticks gathered (${r.levelAt.map((t) => (t / 1440).toFixed(1)).join(", ")} days), ${r.trips} trips, ${r.sticks} sticks, ${r.stones} stones, longest ${r.longest} min · fire made day ${((r.firstFire ?? 0) / 1440).toFixed(1)}, lit day ${((r.litAt ?? 0) / 1440).toFixed(1)} after ${r.tries} tries, ${Math.round(r.burnt)} sticks burnt, lit ${Math.round(r.nightLit * 100)}% of nights · ${r.loads.leaves} leaves, lean-to day ${r.built.leanto != null ? (r.built.leanto / 1440).toFixed(1) : "-"}, hut day ${r.built.hut != null ? (r.built.hut / 1440).toFixed(1) : "-"}, roofs ${r.roofs}, ${Math.round(r.roofShare * 100)}% of nights under a roof · chapter 1: ${MAIN_LINE.map((q) => r.quests[q] != null ? (r.quests[q] / 1440).toFixed(1) : "-").join(" ")} days · ideas ${r.ideas.length} · ${r.saves} saves loaded back`);
     }, 300_000));
   });
 }

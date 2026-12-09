@@ -30,6 +30,8 @@ export interface ScreenHooks {
   newGame: (loc: string) => void;
   loadSave: (id: string) => void;
   saveAs: (name: string) => void;
+  /** restart #11: save into one of the three slots */
+  saveSlot: (n: number) => void;
   resume: () => void;
   quit: () => void;
   stats: () => string;
@@ -321,13 +323,24 @@ export class Screens {
     const card = (m: SaveMeta) => `<div class="save ${m.kind}">
       <div class="thumb">${m.thumb ? `<img src="${m.thumb}" alt="">` : `<span>No picture</span>`}</div>
       <div class="save-info">${this.renaming === m.id ? `<input type="text" data-rename-input="${m.id}" value="${esc(m.name)}" maxlength="60">` : `<b>${esc(m.name)}</b>`}
-        <span>${esc(m.era)} era · year ${num(m.year, "full")} · ${m.people} ${m.people === 1 ? "person" : "people"} · level ${m.level}</span>
+        <span>${EMPTY && m.place ? `${esc(m.place)} · day ${num(m.day ?? 1, "full")}` : `${esc(m.era)} era · year ${num(m.year, "full")}`} · ${m.people} ${m.people === 1 ? "person" : "people"} · level ${m.level}</span>
         <small>${when(m.updated)} · played ${duration(m.playtime)} · ${Math.ceil(m.bytes / 1024)} KB</small></div>
       <div class="save-acts">${saving && m.kind === "manual" ? `<button type="button" class="primary" data-overwrite="${m.id}">Save here</button>` : `<button type="button" class="primary" data-load="${m.id}">Load</button>`}
         <button type="button" class="icon" data-renamebtn="${m.id}" data-tip="text:Rename">✎</button>
         <button type="button" class="icon" data-dup="${m.id}" data-tip="text:Duplicate">⧉</button>
         <button type="button" class="icon" data-export="${m.id}" data-tip="text:Export to a file">⤓</button>
         <button type="button" class="icon danger" data-del="${m.id}" data-tip="text:Delete">✕</button></div></div>`;
+    if (EMPTY) { // restart #11: three slots of your own, then the autosaves (one a game day) and the quicksave
+      const mine = list.filter((m) => m.kind === "manual" && !!m.classic === CLASSIC);
+      const slots = [1, 2, 3].map((n) => { const m = mine.find((x) => x.slot === n); return m ? card(m).replace(saving ? `data-overwrite="${m.id}"` : "", saving ? `data-slot="${n}"` : "") : `<div class="save empty-slot"><div class="thumb"><span>Empty</span></div><div class="save-info"><b>Slot ${n}</b><span>Nothing saved here yet</span></div><div class="save-acts">${saving ? `<button type="button" class="primary" data-slot="${n}">Save here</button>` : ""}</div></div>`; }).join("");
+      const other = mine.filter((m) => !m.slot);
+      return this.page_(saving ? "Save game" : "Load game", `
+        <p class="hint">Three slots of your own. The game also saves itself every game day, and when you quit.</p>
+        <h3>Your slots</h3><div class="saves">${slots}</div>
+        ${other.length ? `<h3>Older saves <small>${other.length}</small></h3><div class="saves">${other.map(card).join("")}</div>` : ""}
+        ${groups.slice(1).map(([t, g]) => g.length ? `<h3>${t === "Autosaves" ? "Autosaves (every game day)" : t} <small>${g.length}</small></h3><div class="saves">${g.map(card).join("")}</div>` : "").join("")}
+        <div class="row-gap"><span class="grow"></span><label class="btn-like">Import a save file<input type="file" accept=".json,.sts,application/json" class="import" hidden></label></div>`, true);
+    }
     return this.page_(saving ? "Save game" : "Load game", `
       ${saving ? `<div class="row-gap save-new"><input type="text" class="new-save-name" placeholder="Name this save" maxlength="60" value="${esc(defaultName())}"><button type="button" class="primary" data-act="savenew">Save</button></div>` : ""}
       <div class="row-gap"><input type="search" class="save-search" placeholder="Search saves" value="${esc(this.saveQ)}"><select class="save-sort">${[["updated", "Newest first"], ["name", "Name"], ["playtime", "Longest played"], ["year", "Furthest year"]].map(([v, l]) => `<option value="${v}" ${by === v ? "selected" : ""}>${l}</option>`).join("")}</select>
@@ -353,6 +366,7 @@ export class Screens {
     if (d.loadlayout) { this.h.layouts.load(d.loadlayout); return; }
     if (d.dellayout) { this.h.layouts.remove(d.dellayout); this.render(); return; }
     if (d.load) { const id = d.load; this.close(); this.h.loadSave(id); return; }
+    if (d.slot) { const n = Number(d.slot), m = this.saves.slot(n); const go = () => { this.h.saveSlot(n); this.render(); }; if (m) this.confirm(`Save over slot ${n} (day ${m.day ?? "?"})?`, "Save here", go); else go(); return; }
     if (d.overwrite) { const m = this.saves.get(d.overwrite); if (m) this.confirm(`Overwrite “${m.name}”?`, "Overwrite", () => { this.h.saveAs(m.name); this.saves.remove(m.id); this.render(); }); return; }
     if (d.renamebtn) { this.renaming = d.renamebtn; this.render(); return; }
     if (d.dup) { this.saves.duplicate(d.dup); this.render(); return; }

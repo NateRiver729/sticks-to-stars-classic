@@ -15,7 +15,7 @@ describe("restart: content removed", () => {
   it("has no techs, quests, missions or parts; only gathering and the starting spot", () => {
     expect(TECHS.length).toBe(0);
     expect(JOBS.map((j) => j.id)).toEqual(["gatherer"]); // restart #4: gathering sticks and stones is back
-    expect(QUESTS.length).toBe(0);
+    expect(QUESTS.length).toBe(14); // restart #9: chapter 1, 8 main quests and 6 side quests
     expect(MISSIONS.length).toBe(0);
     expect(PARTS.length).toBe(0);
     expect(BUILDINGS.map((b) => b.id)).toEqual(["camp", "leanto", "campfire", "hut"]); // restart #6 brought back the campfire, #7 shelter

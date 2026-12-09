@@ -25,6 +25,9 @@ import { SolarView } from "./ui/solar";
 const MINERAL_NAME = (id: string) => (MINERAL[id]?.name ?? id).toLowerCase();
 import { skyMapOpen } from "./game/sky";
 import { TechTree } from "./ui/techtree";
+import { IdeaTree } from "./ui/ideatree";
+import { soundRegion } from "./audio/regions";
+import { SHELTER } from "./world/shelter";
 import { QuestTree } from "./ui/questtree";
 import { Notifier, type Category } from "./ui/notify";
 import { Palette, type PaletteItem } from "./ui/palette";
@@ -49,7 +52,7 @@ import pkg from "../package.json";
 import { bestClock, readClock } from "./science/clocks";
 import { windChill } from "./science/exposure";
 import { seasonNote } from "./ui/seasonnote";
-import { clockText, dateText, snowCover, locationOf, WEATHER_NAME, MONTHS, type Moment } from "./core/calendar";
+import { clockText, dateText, snowCover, locationOf, WEATHER_NAME, MONTHS, DAY, type Moment } from "./core/calendar";
 import { MINERAL } from "./science/minerals";
 import { moonlight } from "./science/sky";
 import { tempText } from "./science/measure";
@@ -75,7 +78,7 @@ const history = new History(200);
 const notes = new Notifier($("toasts"));
 const tips = new Tooltips(document.body);
 
-let game!: Game, colony!: Colony, renderer!: Renderer, hud!: Hud, solar!: SolarView, missions!: MissionsView, tree!: TechTree, qtree!: QuestTree;
+let game!: Game, colony!: Colony, renderer!: Renderer, hud!: Hud, solar!: SolarView, missions!: MissionsView, tree!: TechTree | IdeaTree, qtree!: QuestTree;
 let view: View = "earth";
 let speed = 1, lastSpeed = 1;
 let playtime = 0;
@@ -85,7 +88,7 @@ let started = false;
 
 function infoOf(p: Payload): SaveInfo {
   const g = new Game(migrate(p.game));
-  return { playtime: p.playtime ?? p.game.t ?? 0, year: Math.floor(g.s.year), era: ERAS[g.era].name, people: g.population, techs: Object.keys(g.s.techs).length, level: g.s.level, classic: !!p.game.classic || undefined };
+  return { playtime: p.playtime ?? p.game.t ?? 0, year: Math.floor(g.s.year), era: ERAS[g.era].name, people: g.population, techs: Object.keys(g.s.techs).length, level: g.s.level, classic: !!p.game.classic || undefined, place: locationOf(g.s.loc).name, day: Math.floor((g.s.t ?? 0) / DAY) + 1 };
 }
 // bring a v0.04 colony into the new save slots once
 saves.importLegacy((d) => { const p = d as Payload; return p?.game && p?.colony ? infoOf(p) : null; });
@@ -116,7 +119,7 @@ function start(saved: Payload | null, loc?: string) {
   solar.onDesign = (id) => { missions.openBuilder(id); setView("missions"); };
   missions = new MissionsView($("flightcam") as HTMLCanvasElement, colony);
   $("view-tech").innerHTML = "";
-  tree = new TechTree($("view-tech"), game, () => colony);
+  tree = EMPTY ? new IdeaTree($("view-tech"), game, () => colony) : new TechTree($("view-tech"), game, () => colony); // restart #10: ideas that come by doing
   tree.onQuest = (id) => { setView("quests"); qtree.show(id); };
   $("view-quests").innerHTML = "";
   qtree = new QuestTree($("view-quests"), () => colony);
@@ -127,13 +130,16 @@ function start(saved: Payload | null, loc?: string) {
   game.onLearn = (k) => { if (k.startsWith("min:")) { sfx("research"); event("sample", `identified ${MINERAL[k.slice(4)]?.name ?? "a sample"}`); } };
   wireSurvival(colony.earth);
   if (colony.moon) wireSurvival(colony.moon);
+  // restart #9/#10: ideas that come from doing, and the first chapter's quests
+  colony.onIdea = (i) => { sfx("research"); stinger("discovery"); celebrate(`New idea: ${i.name}`, i.brief, "gold"); };
+  colony.onQuest = (q) => { sfx("coin"); notes.push("discovery", `Quest done: ${q.title} · +${q.xp ?? 0} XP`, when(), { view: "quests" }, false); if (q.id === "h:hut") celebrate("The first hour", "A fire, a roof for four, and the camp is home", "gold"); };
   colony.onMission = (msg) => {
     const done = msg.endsWith("complete");
     notes.push("missions", msg, when(), { view: "missions" });
     if (done) { missions.done.push({ name: msg.replace(/ complete$/, ""), text: "arrived" }); event("arrival"); stinger("arrive"); }
   };
   heard = { level: 0, techs: 0, builds: 0, launched: 0, flown: 0, era: game.era, idle: 0, failed: game.s.failed ?? 0, quakes: game.s.quakes ?? 0, strikes: game.s.strikes ?? 0 };
-  started = true;
+  started = true; savedDay = -1;
   renderer.camIn(colony.earth, saved?.cams?.earth);
   if (colony.moon) renderer.camIn(colony.moon, saved?.cams?.moon);
   view = "earth";
@@ -178,7 +184,7 @@ function gameOver() {
 function when() { return `Year ${Math.floor(game.s.year).toLocaleString("en-US")}`; }
 
 // ---------- saving ----------
-let saveT = 0;
+let saveT = 0, savedDay = -1;
 function autosave() {
   if (!started) return;
   try { saves.autosave(payload(), info(), settings.autosaveSlots); } catch { notes.push("warning", "Couldn't autosave: storage is full. Delete some old saves.", when()); }
@@ -199,6 +205,10 @@ function loadSave(id: string) {
   if (!!p.game.classic !== CLASSIC) { notes.push("warning", `That save is from ${p.game.classic ? "Sticks to Stars Classic" : "the full Sticks to Stars"}: open it there.`, when()); return; }
   start(p);
   notes.push("system", `Loaded “${saves.get(id)?.name ?? "save"}”`, when());
+}
+function saveSlot(n: number) {
+  try { saves.saveSlot(n, payload(), info()); notes.push("system", `Saved in slot ${n}`, when()); sfx("coin"); }
+  catch { notes.push("warning", "Couldn't save: storage is full. Delete some old saves.", when()); }
 }
 function saveAs(name: string) {
   try { saves.write(null, name, "manual", payload(), info()); notes.push("system", `Saved “${name}”`, when()); }
@@ -573,7 +583,7 @@ function workSounds(dt: number) {
   const job = u.job ?? "";
   const vol = Math.min(1, cam.zoom / 2) * 0.8;
   const stone = job === "gatherer" && u.node != null && w.nodes.find((n) => n.id === u.node)?.type;
-  sfx(job === "fisher" ? "splash" : job === "hunter" ? "spear" : job === "weaver" ? "loom" : job === "tanner" ? "scrape" : stone === "deadwood" ? "snap" : stone === "litter" ? "scrape" : stone === "flint" || stone === "rock" ? "knap" : stone === "grass" ? "scrape" : job === "woodcutter" ? "chop" : ["miner", "coalminer", "moonminer", "iceminer", "gatherer"].includes(job) ? "pick" : "dig", vol);
+  sfx(job === "fisher" ? "splash" : job === "hunter" ? "spear" : job === "weaver" ? "loom" : job === "tanner" ? "scrape" : stone === "deadwood" ? "snap" : stone === "litter" ? "leaves" : stone === "flint" || stone === "rock" ? "knap" : stone === "grass" ? "scrape" : job === "woodcutter" ? "chop" : ["miner", "coalminer", "moonminer", "iceminer", "gatherer"].includes(job) ? "pick" : "dig", vol);
 }
 
 // ---------- screens: main menu, pause, settings, saves, stats ----------
@@ -584,6 +594,7 @@ const screens = new Screens($("screen"), saves, {
   newGame: (loc: string) => { if (started) autosave(); start(null, loc); setSpeed(1); notes.push("system", `A new world: ${locationOf(loc).name}, ${locationOf(loc).country}. One person, nothing else.`, when()); },
   loadSave: (id) => { loadSave(id); setSpeed(1); },
   saveAs,
+  saveSlot,
   resume: () => { if (pausedByMenu) { pausedByMenu = false; setSpeed(lastSpeed || 1); } },
   quit: async () => {
     autosave();
@@ -1211,7 +1222,7 @@ function soundscape(w: World): Soundscape {
     else if (b.kind === "engineshed") rail++;
   }
   const k = Math.max(1, n);
-  return { water: water / k, shore: shore / k, forest: forest / k, wild: wild / k, fire: Math.min(1.4, fires * 0.6 + wild_fire * 0.08), game: Math.min(1, game * 0.5), people: Math.min(1, people / 4), industry: Math.min(1.5, industry * 0.35), mills: Math.min(1, mills * 0.5), rail: rail ? 1 : 0, mines: Math.min(1, mines * 0.6), smith: Math.min(1, smith * 0.6), herd: Math.min(1, herd * 0.6), looms: Math.min(1, looms * 0.6), blasting: w.game.has("blasting"), firesetting: w.game.has("fire_setting"), ripe, ice: w.surface === "earth" ? w.riverIce : 0, bees: Math.min(1, bees * 0.7), hum: Math.min(1, hum * 0.6) };
+  return { water: water / k, shore: shore / k, forest: forest / k, wild: wild / k, fire: Math.min(1.4, fires * 0.6 + wild_fire * 0.08), game: Math.min(1, game * 0.5), people: Math.min(1, people / 4), industry: Math.min(1.5, industry * 0.35), mills: Math.min(1, mills * 0.5), rail: rail ? 1 : 0, mines: Math.min(1, mines * 0.6), smith: Math.min(1, smith * 0.6), herd: Math.min(1, herd * 0.6), looms: Math.min(1, looms * 0.6), blasting: w.game.has("blasting"), firesetting: w.game.has("fire_setting"), ripe, ice: w.surface === "earth" ? w.riverIce : 0, bees: Math.min(1, bees * 0.7), hum: Math.min(1, hum * 0.6), roof: EMPTY ? Math.min(1, w.buildings.filter((b) => SHELTER[b.kind] && !((b.work ?? 0) > 0) && inView(b.x, b.y)).length * 0.6) : 0 };
 }
 const SIM_DT = 1 / 60, MAX_STEPS = 14, SIM_BUDGET_MS = 10;
 let simAcc = 0, skyT = 0, snow = 0, moonLit = 0;
@@ -1322,7 +1333,9 @@ function frame(now: number) {
     if (started) watchConditions();
     if (!hadMoon && colony.moon) { wireSurvival(colony.moon); celebrate("A base on the Moon", "Your people live on another world", "green"); hud.rebuild(); notes.push("missions", "The Moon base is open", when(), { surface: "moon" }); }
     saveT += dt;
-    if (settings.autosaveMinutes > 0 && saveT > settings.autosaveMinutes * 60) { saveT = 0; autosave(); }
+    // restart #11: an autosave every game day (and on quitting); the full game keeps its real-time autosave
+    if (EMPTY) { const day = Math.floor(game.s.t / DAY); if (day !== savedDay) { if (savedDay >= 0) autosave(); savedDay = day; } }
+    else if (settings.autosaveMinutes > 0 && saveT > settings.autosaveMinutes * 60) { saveT = 0; autosave(); }
     workQueue();
   }
   uiT += dt; sampleT += dt; scapeT += dt;
@@ -1348,7 +1361,7 @@ function frame(now: number) {
   if (started) { listen(); nextHint(dt); }
   setMusicContext({ situation: situation(), era: game.era, season: env.season });
   if (scapeT > 1) { scapeT = 0; scape = view === "earth" && started && screens.page !== "main" ? soundscape(colony.earth) : undefined; }
-  setAmbience({ near: scape, surface: screens.page === "main" ? "none" : view === "earth" ? "earth" : view === "moon" ? "moon" : "none", season: env.season, light: env.light, weather: env.weather, intensity: env.intensity, zoom: renderer.cam.zoom, sinceDawn: (env.timeOfDay - env.sunrise) * 24, region: game.s.loc, herd: herdOf(game.s.loc, game.has("crop_exchange"))?.animal });
+  setAmbience({ near: scape, surface: screens.page === "main" ? "none" : view === "earth" ? "earth" : view === "moon" ? "moon" : "none", season: env.season, light: env.light, weather: env.weather, intensity: env.intensity, zoom: renderer.cam.zoom, sinceDawn: (env.timeOfDay - env.sunrise) * 24, region: EMPTY ? soundRegion(game.s.loc) : game.s.loc, windMs: EMPTY ? env.wind : undefined, herd: herdOf(game.s.loc, game.has("crop_exchange"))?.animal });
   if (surface) {
     if (running) workSounds(dt);
     const d0 = performance.now();

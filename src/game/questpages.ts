@@ -15,6 +15,8 @@ import { ELEMENTS } from "../science/elements";
 import { NODE_KINDS } from "../data/nodes";
 import { MISSIONS } from "../data/missions";
 import { webLayout } from "./web";
+import { EMPTY } from "../core/mode";
+import { CHAPTER1, FIRST_AT, MAIN_LINE } from "./firsthour";
 
 export interface QuestPage {
   id: string;
@@ -84,6 +86,7 @@ export function prestigeOf(id: string): Prestige {
 const TECH = Object.fromEntries(TECHS.map((t) => [t.id, t]));
 
 function pageFor(q: QuestDef): string {
+  if (EMPTY) return "first";
   if (q.group === "First steps") return "first";
   if (q.id === "hub:minerals" || q.id.startsWith("mineral:")) return "minerals";
   if (q.id === "hub:elements" || q.id.startsWith("element:")) return "elements";
@@ -146,7 +149,7 @@ export const ERA_CHAPTERS: Record<number, { spine: string[]; quests: string[] }[
   }
   return out;
 })();
-export const PAGE_OF: Record<string, string> = Object.fromEntries(QUESTS.map((q) => [q.id, pageFor(q)]));
+export const PAGE_OF: Record<string, string> = Object.fromEntries(QUESTS.map((q) => [q.id, EMPTY ? "first" : pageFor(q)]));
 for (const [e, chs] of Object.entries(ERA_CHAPTERS)) chs.forEach((c, i) => { for (const id of c.quests) PAGE_OF[id] = `road:${e}:${i}`; });
 
 /** a page cell in pixels, as the quest book draws it */
@@ -432,6 +435,13 @@ export const PAGES: QuestPage[] = (() => {
   const by: Record<string, string[]> = {};
   for (const q of QUESTS) (by[PAGE_OF[q.id]] ??= []).push(q.id);
   if (!QUESTS.length) return out; // 2026-12-07 restart: no quests yet, so no pages
+  if (EMPTY) { // 2026-12-09 restart #9: one hand-laid chapter, the main line across the middle
+    const ids = QUESTS.map((q) => q.id), on = new Set(ids);
+    const edges = QUESTS.flatMap((q) => q.req.filter((r) => on.has(r)).map((r) => [r, q.id] as [string, string]));
+    out.push({ id: CHAPTER1.id, title: CHAPTER1.title, sub: CHAPTER1.sub, era: 0, quests: ids, at: FIRST_AT, edges, cols: Math.max(...Object.values(FIRST_AT).map((a) => a.x)) + 1.3, rows: Math.max(...Object.values(FIRST_AT).map((a) => a.y)) + 1.3, line: MAIN_LINE,
+      labels: [{ x: FIRST_AT["h:armful"].x, y: FIRST_AT["h:armful"].y, text: "Start", of: "h:armful" }, { x: FIRST_AT["h:hut"].x, y: FIRST_AT["h:hut"].y, text: "End", of: "h:hut" }] });
+    return out;
+  }
   out.push(makePage("first", "First steps", "One person with nothing, to a working camp", 0, by.first, Object.fromEntries(FIRST_STEPS.map((f) => [f.id, { x: f.at[0], y: f.at[1] }]))));
   ERAS.forEach((e, i) => {
     const chs = ERA_CHAPTERS[i] ?? [];
@@ -474,6 +484,7 @@ for (const k of Object.keys(USED_BY)) USED_BY[k] = [...new Set(USED_BY[k])];
 export function whyOf(id: string): string {
   const q = QUEST[id];
   if (!q) return "";
+  if (q.why) return q.why;
   const [kind, a] = id.split(":");
   const leads = (QUEST_CHILDREN[id] ?? []).filter((k) => PAGE_OF[k] === PAGE_OF[id]).length;
   const tail = leads ? ` Opens ${leads} more quest${leads === 1 ? "" : "s"} on this page.` : "";
@@ -538,6 +549,7 @@ export function goalOf(id: string): string {
 }
 /** Where to start on it, in a sentence: which job, building or click does it. */
 export function howOf(id: string): string {
+  if (QUEST[id]?.xp != null) return QUEST[id].act ? "Click it in What now and the camera goes to the spot, or the build opens." : "";
   const [kind, a, b] = id.split(":");
   const list2 = (xs: string[]) => list(xs, 2);
   if (kind === "make" || kind === "hold" || kind === "day" || kind === "stock") {

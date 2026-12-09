@@ -3,6 +3,7 @@ import { earth } from "./earth";
 import { groundPatch, nearestDry, type GroundPatch, type Origin } from "./ground";
 import { LOAD_OF, PICK_MIN, SPOT_STOCK, FLAT_TILES, tobler, groundDrag, XP } from "./gather";
 import { BUILDERS_MAX, FIRE_C, SHELTER, WET_C, WET_REST } from "./shelter";
+import { BEDDING_ROOF_C, BUILD_IDEA, TORCH_TILES, addFeat, featOf, maxFeat } from "./ideas";
 import { BANK_KGH, BURN_KGH, COLD_DAY_C, DRILL_MIN, EMBER_H, FEED_BELOW_H, FEED_STICKS, FIRE_COST, KINDLING, LAY_MIN, LIGHT_TILES, PLACE_TILES, STICK_KG, STIFF_FIRE_MIN, STIFF_WEAR_H, WARM_TILES, drillChance, douseChance, limber, stiffFrom, type FireState } from "./fire";
 import { originOf } from "../core/calendar";
 import { CLASSIC_NODES } from "../data/classic";
@@ -575,6 +576,7 @@ export class World {
     u.carry = { res, amt: take };
     u.node = undefined;
     const xp = n.type === "rock" ? XP.pickStones : n.type === "litter" ? XP.pickLeaves : XP.pickSticks;
+    if (EMPTY) { const c0 = this.center(this.buildings[0]); maxFeat(this.game, "farthest", Math.hypot(n.x + 0.5 - c0.x, n.y + 0.5 - c0.y) * 10); } // restart #9: metres out
     this.game.gainXP(xp); this.popup(u.x, u.y - 1.1, `+${xp} XP`, "#9fd36a");
     const c = this.center(this.buildings[0]);
     this.walk(u, c.x + (this.game.random() - 0.5) * 1.6, c.y + 1.1 + this.game.random() * 0.3, "deliver");
@@ -702,6 +704,7 @@ export class World {
       const i = y * this.w + x;
       if (this.seen[i] || (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 > r * r) continue;
       this.seen[i] = 1; n++;
+      if (EMPTY && this.tiles[i] === 0 && this.origin) maxFeat(this.game, "sawWater", 1); // restart #9: a river, lake or sea in sight
     }
     if (n) { this.seenCount += n; this.seenVersion++; if (this.surface === "earth") this.onSee(n); }
     return n;
@@ -1132,7 +1135,7 @@ export class World {
     const b = BUILDING[kind];
     if (EMPTY && SHELTER[kind]) { // restart #7: shelter once the fire has been lit; the hut from 3 people
       const sh = SHELTER[kind];
-      if (!b || this.fire?.litAt == null || this.game.population < (sh.people ?? 0)) return false;
+      if (!b || this.fire?.litAt == null || this.game.population < (sh.people ?? 0) || !this.game.has(BUILD_IDEA[kind])) return false;
       return this.game.canAfford(this.buildCost(kind));
     }
     if (!b || b.surface !== this.surface || b.max === 0 || !this.game.has(b.requires) || !this.game.canAfford(this.buildCost(kind))) return false;
@@ -1384,7 +1387,7 @@ export class World {
   /** inside the light of a burning fire */
   inLight(x: number, y: number) {
     const b = this.fire?.stage === "lit" ? this.fireSpot : undefined;
-    return !!b && Math.hypot(x - b.x - 0.5, y - b.y - 0.5) <= LIGHT_TILES + 0.5;
+    return !!b && Math.hypot(x - b.x - 0.5, y - b.y - 0.5) <= (this.game.has("r_torch") ? TORCH_TILES : LIGHT_TILES) + 0.5;
   }
   /** the evening and night (and any cold day): the fire is kept burning, not banked */
   private get fireWanted() {
@@ -1393,7 +1396,7 @@ export class World {
     return this.night || e.timeOfDay > e.sunset - 1 / 24 || e.timeOfDay < e.sunrise || this.airC < COLD_DAY_C;
   }
   /** kg of wood an hour the fire is burning right now */
-  get fireRate() { return this.fire?.stage === "lit" ? (this.fireWanted ? BURN_KGH : BANK_KGH) : 0; }
+  get fireRate() { return this.fire?.stage === "lit" ? (this.fireWanted || (EMPTY && !this.game.has("r_embers")) ? BURN_KGH : BANK_KGH) : 0; }
   /** hours of wood left on the fire at the current rate */
   get fireHours() { const r = this.fireRate || BURN_KGH; return (this.fire?.kg ?? 0) / r; }
   /** hours until people get up again */
@@ -1481,6 +1484,7 @@ export class World {
     b.work = undefined;
     const name = BUILDING[b.kind].name, xp = b.kind === "hut" ? XP.builtHut : XP.builtLeanto, who = this.units.filter((o) => o.site === b.uid);
     g.gainXP(xp); this.popup(b.x + 0.5, b.y - 0.8, `${name} built · +${xp} XP`, "#ffd27a");
+    addFeat(g, `built:${b.kind}`);
     g.log(`${who.map((o) => o.name).join(" and ")} finished the ${name.toLowerCase()}. It sleeps ${SHELTER[b.kind].sleeps}.`, "good");
     for (const o of who) { o.chore = undefined; o.site = undefined; o.state = "idle"; o.timer = -1; }
     this.onBuilt(b);
@@ -1534,6 +1538,8 @@ export class World {
       if (g.random() < p) {
         f.stage = "lit"; this.burnLog(KINDLING * STICK_KG); f.kg = Math.max(f.kg, 0.5);
         const first = !f.litAt; f.litAt ??= g.s.t;
+        addFeat(g, "fireLit");
+        if (e && (e.weather === "rain" || e.weather === "storm" || e.weather === "snow" || e.wind > 6)) addFeat(g, "foulLight"); // restart #9: lit against the weather
         g.gainXP(XP.drillTry + XP.fireLit); this.popup(b.x + 0.5, b.y - 0.8, `Fire! · +${XP.drillTry + XP.fireLit} XP`, "#ffb347");
         g.log(first ? `${u.name} drilled an ember into the tinder and blew it into flame${f.tries > 1 ? ` on try ${f.tries}` : ""}. The first fire burns by the pile.` : `${u.name} got the campfire going again.`, "good");
         this.onFire("lit"); this.fireLit = true;
@@ -1568,7 +1574,8 @@ export class World {
       const wet = !inside && !!e && (e.weather === "rain" || e.weather === "storm" || e.weather === "snow") && e.intensity > 0.2;
       if (wet) u.rest = Math.max(0, u.rest - (dt / (NEEDS.sleepHours * 60)) * WET_REST);
       u.roofed = inside;
-      const felt = air + (near ? FIRE_C : 0) + (inside ? SHELTER[roof!.kind].warm : 0) - (wet ? WET_C : 0);
+      const felt = air + (near ? FIRE_C : 0) + (inside ? SHELTER[roof!.kind].warm + (this.game.has("r_bedding") ? BEDDING_ROOF_C : 0) : 0) - (wet ? WET_C : 0);
+      if (inside && e && (e.weather === "rain" || e.weather === "storm" || e.weather === "snow") && e.intensity > 0.2) maxFeat(this.game, "dryStorm", 1); // restart #9: dry under a roof through foul weather
       const s = stiffFrom(felt); if (s > (u.stiff ?? 0)) u.stiff = s;
       return;
     }
@@ -1817,7 +1824,14 @@ export class World {
   private sleepCycle(u: Unit, night: boolean) {
     const mustRest = night || u.rest <= 0 || (u.injured ?? 0) > 0 || (u.sick ?? 0) > 0 || (u.collapsed ?? 0) > 0;
     if (u.state === "sleep") {
-      if (!mustRest && (u.rest > 0.6 || !night)) { u.state = "idle"; u.timer = 0; if (u.roofed) { u.roofed = false; this.game.gainXP(XP.roofNight); } }
+      if (!mustRest && (u.rest > 0.6 || !night)) {
+        u.state = "idle"; u.timer = 0; if (u.roofed) { u.roofed = false; this.game.gainXP(XP.roofNight); }
+        // restart #9/#10: a night the fire was kept through (counted once a morning)
+        if (EMPTY && this.fire && (this.fire.stage === "lit" || this.fire.stage === "embers") && this.fire.litAt != null && this.game.s.t - this.fire.litAt > 6 * 60) {
+          const day = Math.floor(this.game.s.t / DAY);
+          if (featOf(this.game, "fireNightDay") !== day + 1) { maxFeat(this.game, "fireNightDay", day + 1); addFeat(this.game, "fireNights"); }
+        }
+      }
       return;
     }
     if (!mustRest || u.then === "sleep") return;

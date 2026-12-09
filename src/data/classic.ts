@@ -72,7 +72,7 @@ export function classicBuildings(list: Building[]): Building[] {
     : b.id === "camp"
     ? ({ ...b, name: "Starting spot", description: "Where the first person starts, and where the sticks and stones are piled.", cost: {} })
     // restart #6: the first thing people make, a ring of stones and a stack of kindling by the pile, lit with a hand drill
-    : ({ ...b, requires: undefined, workBoost: undefined, capacity: 0, cost: { ...FIRE_COST }, max: 1, description: "A ring of stones and kindling by the pile, lit with a hand drill. It burns about 4 sticks an hour; its light lets people gather close by after dark, and sleeping by it keeps the night's cold out." }));
+    : ({ ...b, requires: "r_fire", workBoost: undefined, capacity: 0, cost: { ...FIRE_COST }, max: 1, description: "A ring of stones and kindling by the pile, lit with a hand drill. It burns about 4 sticks an hour; its light lets people gather close by after dark, and sleeping by it keeps the night's cold out." }));
   return list.filter((b) => CLASSIC_BUILDINGS.has(b.id)).map((b) => ({ ...b, cost: amounts(b.cost) }));
 }
 

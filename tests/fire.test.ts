@@ -5,7 +5,7 @@ import type { Colony } from "../src/world/colony";
 import { Colony as ColonyClass } from "../src/world/colony";
 import { Game } from "../src/game/game";
 import { rng } from "../src/world/map";
-import { start } from "./gatherhelp";
+import { startKnowing as start } from "./gatherhelp";
 import { fireSpot } from "./firehelp";
 
 /** run the clock until a test passes (or give up) */
@@ -82,6 +82,7 @@ describe("restart #6: the campfire", () => {
 
   it("people only go out after dark to spots inside the firelight", () => {
     const { g, c } = start(51.51, -0.13, 6);
+    delete g.s.techs.r_torch; // without the idea of carrying fire
     const w = c.earth;
     toHour(c, 23.5);
     for (let i = 0; i < 5; i++) c.tick(1);
@@ -95,6 +96,9 @@ describe("restart #6: the campfire", () => {
     expect(w.inLight(at.x + 0.5 + LIGHT_TILES - 0.5, at.y + 0.5)).toBe(true);
     expect(w.inLight(at.x + 0.5 + LIGHT_TILES + 2, at.y + 0.5)).toBe(false);
     expect(w.send(far.x, far.y)).toMatch(/firelight/);
+    // restart #10: with Carrying fire, a burning brand takes people out to 120 m
+    g.s.techs.r_torch = 0;
+    expect(w.inLight(at.x + 0.5 + LIGHT_TILES + 2, at.y + 0.5)).toBe(true);
   }, 60_000);
 
   it("a cold night without a fire leaves people stiff and slow; sleeping by it doesn't", () => {

@@ -3,7 +3,7 @@ import { describe, it, expect } from "vitest";
 import { SHELTER } from "../src/world/shelter";
 import { LOAD_OF } from "../src/world/gather";
 import type { Colony } from "../src/world/colony";
-import { start, nearest, trip } from "./gatherhelp";
+import { startKnowing as start, nearest, trip } from "./gatherhelp";
 import { fireSpot, shelterSpot } from "./firehelp";
 
 /** a camp with its fire lit */
